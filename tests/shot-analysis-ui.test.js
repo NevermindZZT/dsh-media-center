@@ -26,7 +26,7 @@ function fixture() {
     loadVideoDetail: async (...args) => { details.push(args); },
     fetch: (url, options = {}) => { const d = deferred(); calls.push({ url, options }); pending.push(d); return d.promise; }
   });
-  vm.runInContext(source.slice(helperStart, helperEnd) + '\n' + source.slice(start, end) + '\nObject.assign(globalThis, { loadShotRuns, handleShotDeepAnalysis, handleApplyShotRun, shotRunBoundaryMatches });', context);
+  vm.runInContext('globalThis.apiFetch=(url,init)=>fetch(url,init);\n' + source.slice(helperStart, helperEnd) + '\n' + source.slice(start, end) + '\nObject.assign(globalThis, { loadShotRuns, handleShotDeepAnalysis, handleApplyShotRun, shotRunBoundaryMatches });', context);
   const reply = (n, data, ok = true) => pending[n].resolve({ ok, json: async () => data });
   return { state, calls, pending, reply, context, details };
 }
@@ -96,7 +96,7 @@ test('shot prompt loads separately and only sends changed text on explicit save'
     setShotDefaultPrompt: value => { state.defaultPrompt=value; },
     fetch: (url, options = {}) => { const d=deferred(); requests.push({url,options}); pending.push(d); return d.promise; }
   });
-  vm.runInContext(source.slice(start,end) + '\nObject.assign(globalThis,{loadShotAnalysisSettings,saveShotAnalysisSettings});', context);
+  vm.runInContext('globalThis.apiFetch=(url,init)=>fetch(url,init);\n' + source.slice(start,end) + '\nObject.assign(globalThis,{loadShotAnalysisSettings,saveShotAnalysisSettings});', context);
   await assert.rejects(context.saveShotAnalysisSettings(), /尚未加载/);
   const load = context.loadShotAnalysisSettings();
   assert.equal(requests.length,1); assert.equal(requests[0].options.method,undefined);

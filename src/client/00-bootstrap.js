@@ -391,3 +391,36 @@ window.__ModuleLoader__.load({
       { id: 'projects', label: '项目库', shortLabel: '项目', icon: 'film' }
     ];
 
+    // --- Host API transport -------------------------------------------------
+    // 客户端的所有请求都经由这里：统一前缀归一化、同源凭据与 JSON 错误语义，
+    // 避免每个功能面板各写一套 fetch + res.ok 判断。
+    const API_PREFIX = '/api/media-center';
+
+    function apiUrl(path) {
+      if (typeof path !== 'string') return path;
+      if (path.startsWith('/api/')) return path;
+      return `${API_PREFIX}${path.startsWith('/') ? path : `/${path}`}`;
+    }
+
+    function apiFetch(path, init) {
+      return fetch(apiUrl(path), { credentials: 'same-origin', ...(init || {}) });
+    }
+
+    async function requestJSON(path, { method = 'GET', body, signal, headers, label = '服务' } = {}) {
+      const init = { method, signal };
+      if (body !== undefined) {
+        init.headers = { 'Content-Type': 'application/json', ...(headers || {}) };
+        init.body = typeof body === 'string' ? body : JSON.stringify(body);
+      } else if (headers) {
+        init.headers = headers;
+      }
+      const response = await apiFetch(path, init);
+      let data;
+      try { data = await response.json(); } catch { throw new Error(`${label}响应无效`); }
+      if (!response.ok || data?.success === false) {
+        const message = typeof data?.error === 'string' ? data.error : data?.error?.message;
+        throw new Error(message || `${label}请求失败（${response.status}）`);
+      }
+      return data;
+    }
+

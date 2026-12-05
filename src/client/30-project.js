@@ -20,7 +20,7 @@
 
       const loadProjects = async () => {
         try {
-          const res = await fetch('/api/media-center/projects?limit=100');
+          const res = await apiFetch('/api/media-center/projects?limit=100');
           const data = await res.json();
           if (!data.success) throw new Error(data.error || '无法读取项目库');
           setProjects(data.projects || []);
@@ -30,7 +30,7 @@
       };
       const loadDetail = async (id) => {
         try {
-          const res = await fetch(`/api/media-center/projects/${encodeURIComponent(id)}`);
+          const res = await apiFetch(`/api/media-center/projects/${encodeURIComponent(id)}`);
           const data = await res.json();
           if (!res.ok || !data.success) throw new Error(data.error || '无法读取项目');
           setDetail(data.project);
@@ -115,7 +115,7 @@
         if (!detail || !draft) return;
         setBusy(true); setError(''); setNotice('');
         try {
-          const res = await fetch(`/api/media-center/projects/${encodeURIComponent(detail.id)}`, {
+          const res = await apiFetch(`/api/media-center/projects/${encodeURIComponent(detail.id)}`, {
             method: 'PUT', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ project: draft, expected_revision: detail.revision })
           });
@@ -136,7 +136,7 @@
       const removeProject = async () => {
         if (!detail || !window.confirm(`删除项目“${detail.title}”？只删除项目记录，不删除任何媒体文件。`)) return;
         try {
-          const res = await fetch(`/api/media-center/projects/${encodeURIComponent(detail.id)}`, { method: 'DELETE' });
+          const res = await apiFetch(`/api/media-center/projects/${encodeURIComponent(detail.id)}`, { method: 'DELETE' });
           const data = await res.json();
           if (!res.ok || !data.success) throw new Error(data.error || '删除项目失败');
           setSelectedId(null); setDetail(null); setDraft(null);
@@ -147,7 +147,7 @@
         setDirLoading(true);
         try {
           const url = dir ? `/api/media-center/fs/browse?dir=${encodeURIComponent(dir)}` : '/api/media-center/fs/browse';
-          const data = await (await fetch(url)).json();
+          const data = await (await apiFetch(url)).json();
           if (data.success) { setDirBrowser(data); setShowDirPicker(true); }
           else setError(data.error || '无法浏览目录');
         } catch (e) { setError(e.message); }
@@ -157,7 +157,7 @@
         if (!detail) return;
         setBusy(true); setError(''); setExportResult(null);
         try {
-          const res = await fetch(`/api/media-center/projects/${encodeURIComponent(detail.id)}/export`, {
+          const res = await apiFetch(`/api/media-center/projects/${encodeURIComponent(detail.id)}/export`, {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ format: exportFormat, include_source_audio: includeSourceAudio, destination_dir: destinationDir.trim() || undefined })
           });

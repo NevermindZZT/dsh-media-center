@@ -19,7 +19,7 @@ function fixture(){
     refreshCurrentViewRef:{current:async()=>{states.refresh++;}},window:{confirm:()=>true},alert:()=>{},JSON,
     fetch:(url,options)=>{states.request={url,options};return request.promise;}
   });
-  vm.runInContext(code+'\nglobalThis.startImport=startVideoImport; globalThis.importFiles=handleImportSelectedFiles;',context);
+  vm.runInContext('globalThis.apiFetch=(url,init)=>fetch(url,init);\n' + code+'\nglobalThis.startImport=startVideoImport; globalThis.importFiles=handleImportSelectedFiles;',context);
   return {context,request,states};
 }
 test('import closes dialog before server responds and tracks background job',async()=>{
@@ -45,7 +45,7 @@ test('polling follows an active job and refreshes the current view',async()=>{
     clearPendingImport:()=>events.push(['clearPending']),
     fetch:async url=>({ok:true,json:async()=>({success:true,job:{id:'job_1',status:'completed',inserted:2}})}),
     setTimeout:fn=>{timer=fn;return 1;},clearTimeout:()=>{},window:{sessionStorage:{removeItem:()=>events.push(['clear'])}},encodeURIComponent});
-  vm.runInContext(snippet,context);effect();await timer();
+  vm.runInContext('globalThis.apiFetch=(url,init)=>fetch(url,init);\n' + snippet,context);effect();await timer();
   assert.ok(events.some(item=>item[0]==='refresh'));assert.ok(events.some(item=>item[0]==='job'&&item[1].status==='completed'));
   assert.equal(context.importLockRef.current,false);assert.ok(events.some(item=>item[0]==='clear'));
 });
@@ -57,7 +57,7 @@ test('unknown background job clears stale resume token and unblocks UI',async()=
     setIsImporting:value=>events.push(['busy',value]),setImportProgress:value=>events.push(['job',value]),
     refreshCurrentViewRef:{current:async()=>events.push(['refresh'])},fetch:async()=>({ok:false,status:404}),
     setTimeout:fn=>{timer=fn;return 1;},clearTimeout:()=>{},window:{sessionStorage:{removeItem:()=>events.push(['clear'])}},encodeURIComponent});
-  vm.runInContext(source.slice(pos,end+tail.length),context);effect();await timer();
+  vm.runInContext('globalThis.apiFetch=(url,init)=>fetch(url,init);\n' + source.slice(pos,end+tail.length),context);effect();await timer();
   assert.equal(context.importLockRef.current,false);assert.ok(events.some(item=>item[0]==='clear'));
   assert.ok(events.some(item=>item[0]==='job'&&item[1].status==='interrupted'));
 });

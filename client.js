@@ -391,6 +391,39 @@ window.__ModuleLoader__.load({
       { id: 'projects', label: '项目库', shortLabel: '项目', icon: 'film' }
     ];
 
+    // --- Host API transport -------------------------------------------------
+    // 客户端的所有请求都经由这里：统一前缀归一化、同源凭据与 JSON 错误语义，
+    // 避免每个功能面板各写一套 fetch + res.ok 判断。
+    const API_PREFIX = '/api/media-center';
+
+    function apiUrl(path) {
+      if (typeof path !== 'string') return path;
+      if (path.startsWith('/api/')) return path;
+      return `${API_PREFIX}${path.startsWith('/') ? path : `/${path}`}`;
+    }
+
+    function apiFetch(path, init) {
+      return fetch(apiUrl(path), { credentials: 'same-origin', ...(init || {}) });
+    }
+
+    async function requestJSON(path, { method = 'GET', body, signal, headers, label = '服务' } = {}) {
+      const init = { method, signal };
+      if (body !== undefined) {
+        init.headers = { 'Content-Type': 'application/json', ...(headers || {}) };
+        init.body = typeof body === 'string' ? body : JSON.stringify(body);
+      } else if (headers) {
+        init.headers = headers;
+      }
+      const response = await apiFetch(path, init);
+      let data;
+      try { data = await response.json(); } catch { throw new Error(`${label}响应无效`); }
+      if (!response.ok || data?.success === false) {
+        const message = typeof data?.error === 'string' ? data.error : data?.error?.message;
+        throw new Error(message || `${label}请求失败（${response.status}）`);
+      }
+      return data;
+    }
+
 // shared-ui — 页签、页头、移动端导航、分栏与通用弹层的共享渲染函数
     function LibraryPageTabs({ active, onSelect, isMobile }) {
       return h('div', {
@@ -589,12 +622,7 @@ window.__ModuleLoader__.load({
       const primary=styles?.buttonPrimaryStyle||{...secondary,backgroundColor:'#2563eb',border:'1px solid #2563eb',color:'#fff',fontWeight:600};
       const smallButton={...secondary,padding:'3px 7px',fontSize:'11px',minHeight:'26px'};
       const listPre={whiteSpace:'pre-wrap',overflowWrap:'anywhere',fontSize:'11px',color:'var(--dsw-alias-label-secondary)'};
-      const call=async(url,options)=>{
-        const response=await fetch(url,options);
-        let data;try{data=await response.json();}catch{throw new Error('音乐库服务响应无效');}
-        if(!response.ok||data?.success===false)throw new Error(data?.error||'音乐库操作失败');
-        return data;
-      };
+      const call=(url,options={})=>requestJSON(url,{...options,label:'音乐库'});
       const loadLibrary=async(nextQuery=query,nextLicense=licenseFilter,keepSelected=true)=>{
         setLoading(true);setError('');
         try{
@@ -612,7 +640,7 @@ window.__ModuleLoader__.load({
        const loadFeatures=async(id,aid)=>{
          if(!id||!aid){setFeatures(null);return;}
          try{
-           const response=await fetch(`/api/media-center/music/${encodeURIComponent(id)}/analysis/features?analysis_id=${encodeURIComponent(aid)}`);
+           const response=await apiFetch(`/api/media-center/music/${encodeURIComponent(id)}/analysis/features?analysis_id=${encodeURIComponent(aid)}`);
            if(!response.ok)throw new Error('特征数据不可用');
            const buffer=await response.arrayBuffer();
            setFeatures({data:new Uint8Array(buffer),columns:Number(response.headers.get('x-feature-columns'))||0,
@@ -1120,7 +1148,7 @@ window.__ModuleLoader__.load({
 
       const loadProjects = async () => {
         try {
-          const res = await fetch('/api/media-center/projects?limit=100');
+          const res = await apiFetch('/api/media-center/projects?limit=100');
           const data = await res.json();
           if (!data.success) throw new Error(data.error || '无法读取项目库');
           setProjects(data.projects || []);
@@ -1130,7 +1158,7 @@ window.__ModuleLoader__.load({
       };
       const loadDetail = async (id) => {
         try {
-          const res = await fetch(`/api/media-center/projects/${encodeURIComponent(id)}`);
+          const res = await apiFetch(`/api/media-center/projects/${encodeURIComponent(id)}`);
           const data = await res.json();
           if (!res.ok || !data.success) throw new Error(data.error || '无法读取项目');
           setDetail(data.project);
@@ -1215,7 +1243,7 @@ window.__ModuleLoader__.load({
         if (!detail || !draft) return;
         setBusy(true); setError(''); setNotice('');
         try {
-          const res = await fetch(`/api/media-center/projects/${encodeURIComponent(detail.id)}`, {
+          const res = await apiFetch(`/api/media-center/projects/${encodeURIComponent(detail.id)}`, {
             method: 'PUT', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ project: draft, expected_revision: detail.revision })
           });
@@ -1236,7 +1264,7 @@ window.__ModuleLoader__.load({
       const removeProject = async () => {
         if (!detail || !window.confirm(`删除项目“${detail.title}”？只删除项目记录，不删除任何媒体文件。`)) return;
         try {
-          const res = await fetch(`/api/media-center/projects/${encodeURIComponent(detail.id)}`, { method: 'DELETE' });
+          const res = await apiFetch(`/api/media-center/projects/${encodeURIComponent(detail.id)}`, { method: 'DELETE' });
           const data = await res.json();
           if (!res.ok || !data.success) throw new Error(data.error || '删除项目失败');
           setSelectedId(null); setDetail(null); setDraft(null);
@@ -1247,7 +1275,7 @@ window.__ModuleLoader__.load({
         setDirLoading(true);
         try {
           const url = dir ? `/api/media-center/fs/browse?dir=${encodeURIComponent(dir)}` : '/api/media-center/fs/browse';
-          const data = await (await fetch(url)).json();
+          const data = await (await apiFetch(url)).json();
           if (data.success) { setDirBrowser(data); setShowDirPicker(true); }
           else setError(data.error || '无法浏览目录');
         } catch (e) { setError(e.message); }
@@ -1257,7 +1285,7 @@ window.__ModuleLoader__.load({
         if (!detail) return;
         setBusy(true); setError(''); setExportResult(null);
         try {
-          const res = await fetch(`/api/media-center/projects/${encodeURIComponent(detail.id)}/export`, {
+          const res = await apiFetch(`/api/media-center/projects/${encodeURIComponent(detail.id)}/export`, {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ format: exportFormat, include_source_audio: includeSourceAudio, destination_dir: destinationDir.trim() || undefined })
           });
@@ -1625,7 +1653,7 @@ window.__ModuleLoader__.load({
       // 1. Load System Status
       const loadStatus = async () => {
         try {
-          const res = await fetch('/api/media-center/status');
+          const res = await apiFetch('/api/media-center/status');
           const data = await res.json();
           if (data.success) {
             setStatus(data);
@@ -1643,7 +1671,7 @@ window.__ModuleLoader__.load({
       const loadFolders = async () => {
         const version = ++requestVersions.current.folders;
         try {
-          const res = await fetch('/api/media-center/folders');
+          const res = await apiFetch('/api/media-center/folders');
           const data = await res.json();
           if (data.success && version === requestVersions.current.folders) {
             setFolders(data.folders || []);
@@ -1670,7 +1698,7 @@ window.__ModuleLoader__.load({
           if (status) url += `&status=${encodeURIComponent(status)}`;
           if (finalSortBy) url += `&sort_by=${encodeURIComponent(finalSortBy)}`;
           if (finalSortDir) url += `&sort_dir=${encodeURIComponent(finalSortDir)}`;
-          const res = await fetch(url);
+          const res = await apiFetch(url);
           const data = await res.json();
           if (data.success && version === requestVersions.current.videos) {
             setVideos(data.videos || []);
@@ -1708,7 +1736,7 @@ window.__ModuleLoader__.load({
           if (view.status) url += `&status=${encodeURIComponent(view.status)}`;
           if (parsedSort.sortBy) url += `&sort_by=${encodeURIComponent(parsedSort.sortBy)}`;
           if (parsedSort.sortDir) url += `&sort_dir=${encodeURIComponent(parsedSort.sortDir)}`;
-          const res = await fetch(url);
+          const res = await apiFetch(url);
           const data = await res.json();
           if (view.folderId !== viewRef.current.folderId || view.query !== viewRef.current.query || view.status !== viewRef.current.status) return;
           if (data.success) {
@@ -1731,7 +1759,7 @@ window.__ModuleLoader__.load({
         if (!silent) viewRef.current.videoId = videoId;
         const version = ++requestVersions.current.detail;
         try {
-          const res = await fetch(`/api/media-center/videos/${videoId}`);
+          const res = await apiFetch(`/api/media-center/videos/${videoId}`);
           const data = await res.json();
           if (data.success && data.video && version === requestVersions.current.detail &&
               viewRef.current.videoId === videoId && (!silent || !editingRef.current)) {
@@ -1777,7 +1805,7 @@ window.__ModuleLoader__.load({
         setIsImporting(true);
         const poll = async () => {
           try {
-            const response = await fetch(`/api/media-center/import-jobs/${encodeURIComponent(importProgress.id)}`);
+            const response = await apiFetch(`/api/media-center/import-jobs/${encodeURIComponent(importProgress.id)}`);
             if (response.status === 404) {
               if (!cancelled) {
                 setImportProgress({ status: 'interrupted', error: '后台任务已不可查询；可从此处继续本次导入。' });
@@ -1830,7 +1858,7 @@ window.__ModuleLoader__.load({
         setPreviewInfo(null);
         if (!id) return;
         let cancelled = false;
-        fetch(`/api/media-center/videos/${encodeURIComponent(id)}/preview`)
+        apiFetch(`/api/media-center/videos/${encodeURIComponent(id)}/preview`)
           .then(response => response.json())
           .then(data => {
             if (cancelled || !data.success) return;
@@ -1846,7 +1874,7 @@ window.__ModuleLoader__.load({
 
       const loadCacheUsage = async () => {
         try {
-          const response = await fetch('/api/media-center/cache');
+          const response = await apiFetch('/api/media-center/cache');
           const data = await response.json();
           if (data.success) setCacheUsage(data.usage || null);
         } catch {}
@@ -1856,7 +1884,7 @@ window.__ModuleLoader__.load({
         if (!window.confirm(scope === 'previews' ? '仅清理兼容预览缓存？源视频与故事板不受影响。' : '清理故事板、预览、关键帧和音乐特征缓存？源视频不受影响，故事板需要重新生成。')) return;
         setCacheBusy(true);
         try {
-          const response = await fetch('/api/media-center/cache/clear', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ scope }) });
+          const response = await apiFetch('/api/media-center/cache/clear', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ scope }) });
           const data = await response.json();
           if (!response.ok || !data.success) throw new Error(data.error || '清理缓存失败');
           setCacheUsage(data.usage || null);
@@ -1868,7 +1896,7 @@ window.__ModuleLoader__.load({
       // 5. Load AI Settings
       const loadAiCatalog = async () => {
         try {
-          const response = await fetch('/api/media-center/ai-models');
+          const response = await apiFetch('/api/media-center/ai-models');
           const catalog = await response.json();
           if (!response.ok || !catalog.success) throw new Error('无法加载 DSH 模型列表');
           setAiProviders(catalog.providers || []);
@@ -1879,7 +1907,7 @@ window.__ModuleLoader__.load({
       };
       const loadAiSettings = async () => {
         try {
-          const res = await fetch('/api/media-center/ai-settings');
+          const res = await apiFetch('/api/media-center/ai-settings');
           const data = await res.json();
           if (data.success) {
             setAiMode(data.mode || 'dsh');
@@ -1903,7 +1931,7 @@ window.__ModuleLoader__.load({
         setShotPromptLoaded(false);
         setShotPromptError('');
         try {
-          const response = await fetch('/api/media-center/shot-analysis-settings');
+          const response = await apiFetch('/api/media-center/shot-analysis-settings');
           const data = await response.json();
           if (!response.ok || !data.success || typeof data.prompt !== 'string' || typeof data.default_prompt !== 'string') {
             throw new Error(data.error || '无法读取镜头深度分析提示词');
@@ -1920,7 +1948,7 @@ window.__ModuleLoader__.load({
       const saveShotAnalysisSettings = async () => {
         if (!shotPromptLoaded) throw new Error('镜头深度分析提示词尚未加载，未保存设置');
         if (shotPrompt === shotPromptInitialRef.current) return;
-        const response = await fetch('/api/media-center/shot-analysis-settings', {
+        const response = await apiFetch('/api/media-center/shot-analysis-settings', {
           method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt: shotPrompt })
         });
         const data = await response.json();
@@ -1937,7 +1965,7 @@ window.__ModuleLoader__.load({
           const url = dirPath
             ? `/api/media-center/fs/browse?dir=${encodeURIComponent(dirPath)}`
             : `/api/media-center/fs/browse`;
-          const res = await fetch(url);
+          const res = await apiFetch(url);
           const data = await res.json();
           if (data.success) {
             setBrowserData(data);
@@ -2032,7 +2060,7 @@ window.__ModuleLoader__.load({
         setShotRunLoading(current => ({ ...current, [shotId]: true }));
         setShotRunError(current => ({ ...current, [shotId]: '' }));
         try {
-          const response = await fetch(shotAnalysisUrl(videoId, shotId, 'deep-analyses'));
+          const response = await apiFetch(shotAnalysisUrl(videoId, shotId, 'deep-analyses'));
           const data = await response.json();
           if (!response.ok || !data.success || !Array.isArray(data.runs)) throw new Error(data.error || '读取分析记录失败');
           if (shotRunVersionsRef.current[shotId] === version) setShotRuns(current => ({ ...current, [shotId]: data.runs }));
@@ -2051,7 +2079,7 @@ window.__ModuleLoader__.load({
         setShotRunLoading(current => ({ ...current, [shotId]: true }));
         setShotRunError(current => ({ ...current, [shotId]: '' }));
         try {
-          const response = await fetch(shotAnalysisUrl(videoId, shotId, 'deep-analysis'), { method: 'POST' });
+          const response = await apiFetch(shotAnalysisUrl(videoId, shotId, 'deep-analysis'), { method: 'POST' });
           const data = await response.json();
           if (!response.ok || !data.success || !data.run) throw new Error(data.error || '镜头分析失败');
           if (shotRunVersionsRef.current[shotId] === version) {
@@ -2074,7 +2102,7 @@ window.__ModuleLoader__.load({
         setApplyingShotRun(run.id);
         setShotRunError(current => ({ ...current, [shot.id]: '' }));
         try {
-          const response = await fetch(`/api/media-center/shot-analysis/${encodeURIComponent(run.id)}/apply`, {
+          const response = await apiFetch(`/api/media-center/shot-analysis/${encodeURIComponent(run.id)}/apply`, {
             method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ fields })
           });
           const data = await response.json();
@@ -2162,7 +2190,7 @@ window.__ModuleLoader__.load({
         if (video && (video.status === 'queued' || video.status === 'analyzing')) return;
         setAiAnalyzingId(videoId);
         try {
-          const res = await fetch(`/api/media-center/videos/${videoId}/ai-analyze`, { method: 'POST' });
+          const res = await apiFetch(`/api/media-center/videos/${videoId}/ai-analyze`, { method: 'POST' });
           const data = await res.json();
           if (data.success) {
             const audit = data.audit;
@@ -2209,7 +2237,7 @@ window.__ModuleLoader__.load({
         setVideos(current => current.map(v => ids.includes(v.id) ? { ...v, status: 'queued' } : v));
         setSelectedVideo(current => current && ids.includes(current.id) ? { ...current, status: 'queued' } : current);
         try {
-          const res = await fetch('/api/media-center/videos/batch-ai-analyze', {
+          const res = await apiFetch('/api/media-center/videos/batch-ai-analyze', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ video_ids: ids })
@@ -2235,7 +2263,7 @@ window.__ModuleLoader__.load({
       // Save AI Settings
       const handleSaveAiSettings = async () => {
         try {
-          const res = await fetch('/api/media-center/ai-settings', {
+          const res = await apiFetch('/api/media-center/ai-settings', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -2264,7 +2292,7 @@ window.__ModuleLoader__.load({
       const handleRenameFolder = async (folderId, newName) => {
         if (!newName || !newName.trim()) return;
         try {
-          const res = await fetch(`/api/media-center/folders/${folderId}`, {
+          const res = await apiFetch(`/api/media-center/folders/${folderId}`, {
             method: 'PUT',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ name: newName.trim() })
@@ -2286,7 +2314,7 @@ window.__ModuleLoader__.load({
           return;
         }
         try {
-          const res = await fetch(`/api/media-center/folders/${folderId}`, { method: 'DELETE' });
+          const res = await apiFetch(`/api/media-center/folders/${folderId}`, { method: 'DELETE' });
           const data = await res.json();
           if (data.success) {
             if (selectedFolderId === folderId) {
@@ -2306,7 +2334,7 @@ window.__ModuleLoader__.load({
           return;
         }
         try {
-          const res = await fetch(`/api/media-center/videos/${videoId}`, { method: 'DELETE' });
+          const res = await apiFetch(`/api/media-center/videos/${videoId}`, { method: 'DELETE' });
           const data = await res.json();
           if (data.success) {
             if (selectedVideo && selectedVideo.id === videoId) {
@@ -2333,7 +2361,7 @@ window.__ModuleLoader__.load({
           return;
         }
         try {
-          const res = await fetch('/api/media-center/videos/batch-delete', {
+          const res = await apiFetch('/api/media-center/videos/batch-delete', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ video_ids: ids })
@@ -2357,7 +2385,7 @@ window.__ModuleLoader__.load({
         const ids = Array.from(selectedVideoIds);
         if (ids.length === 0) return;
         try {
-          const res = await fetch('/api/media-center/videos/batch-move', {
+          const res = await apiFetch('/api/media-center/videos/batch-move', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -2381,7 +2409,7 @@ window.__ModuleLoader__.load({
       const handleSaveMeta = async () => {
         if (!selectedVideo || !editingMeta) return;
         try {
-          const res = await fetch(`/api/media-center/videos/${selectedVideo.id}`, {
+          const res = await apiFetch(`/api/media-center/videos/${selectedVideo.id}`, {
             method: 'PUT',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(editingMeta)
@@ -2402,7 +2430,7 @@ window.__ModuleLoader__.load({
       const handleSaveShots = async () => {
         if (!selectedVideo) return;
         try {
-          const res = await fetch('/api/media-center/shots', {
+          const res = await apiFetch('/api/media-center/shots', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -2424,7 +2452,7 @@ window.__ModuleLoader__.load({
       const handleSaveAudio = async () => {
         if (!selectedVideo || !editingAudio) return;
         try {
-          const res = await fetch('/api/media-center/audio', {
+          const res = await apiFetch('/api/media-center/audio', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -2448,7 +2476,7 @@ window.__ModuleLoader__.load({
           return;
         }
         try {
-          const res = await fetch('/api/media-center/settings', {
+          const res = await apiFetch('/api/media-center/settings', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ ffmpeg_path: ffmpegInput, ffprobe_path: ffprobeInput })
@@ -2483,7 +2511,7 @@ window.__ModuleLoader__.load({
         rememberPendingImport(url, body);
         setImportProgress({ status: 'starting', total: null, completed: 0 });
         try {
-          const response = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+          const response = await apiFetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
           const data = await response.json();
           if (!response.ok || !data.success || !data.job?.id) throw new Error(data.error || '无法启动导入任务');
           try { window.sessionStorage.setItem('dsh-media-center-active-import', data.job.id); } catch {}
@@ -2504,7 +2532,7 @@ window.__ModuleLoader__.load({
       const cancelVideoImport = async () => {
         if (!importProgress?.id) return;
         try {
-          const response = await fetch(`/api/media-center/import-jobs/${encodeURIComponent(importProgress.id)}`, { method: 'POST' });
+          const response = await apiFetch(`/api/media-center/import-jobs/${encodeURIComponent(importProgress.id)}`, { method: 'POST' });
           const data = await response.json();
           if (!response.ok || !data.success) throw new Error(data.error || '无法中断导入');
           setImportProgress(data.job);
@@ -2516,7 +2544,7 @@ window.__ModuleLoader__.load({
       };
       const regenerateStoryboard = async (videoId) => {
         try {
-          const response = await fetch(`/api/media-center/videos/${encodeURIComponent(videoId)}/storyboard`, { method: 'POST' });
+          const response = await apiFetch(`/api/media-center/videos/${encodeURIComponent(videoId)}/storyboard`, { method: 'POST' });
           const data = await response.json();
           if (!response.ok || !data.success) throw new Error(data.error || '无法重新生成故事板');
           setVideos(current => current.map(video => video.id === videoId ? { ...video, storyboard_status: 'generating', storyboard_error: null } : video));
@@ -2524,13 +2552,13 @@ window.__ModuleLoader__.load({
       };
       const clearCompatiblePreview = async (videoId) => {
         try {
-          await fetch(`/api/media-center/videos/${encodeURIComponent(videoId)}/preview`, { method: 'DELETE' });
+          await apiFetch(`/api/media-center/videos/${encodeURIComponent(videoId)}/preview`, { method: 'DELETE' });
           if (selectedVideo?.id === videoId) setPreviewInfo(current => current?.required ? { ...current, status: 'missing' } : current);
         } catch {}
       };
       const openInSystemPlayer = async (videoId) => {
         try {
-          const response = await fetch(`/api/media-center/videos/${encodeURIComponent(videoId)}/open`, { method: 'POST' });
+          const response = await apiFetch(`/api/media-center/videos/${encodeURIComponent(videoId)}/open`, { method: 'POST' });
           const data = await response.json();
           if (!response.ok || !data.success) throw new Error(data.error || '无法打开系统播放器');
         } catch (error) { alert('打开原视频失败：' + (error.message || '请检查源文件是否可用')); }
@@ -2539,12 +2567,12 @@ window.__ModuleLoader__.load({
         if (!videoId) return;
         setPreviewInfo(current => current?.required ? { ...current, status: 'generating' } : current);
         try {
-          const response = await fetch(`/api/media-center/videos/${encodeURIComponent(videoId)}/preview`, { method: 'POST' });
+          const response = await apiFetch(`/api/media-center/videos/${encodeURIComponent(videoId)}/preview`, { method: 'POST' });
           const data = await response.json();
           if (!response.ok || !data.success) throw new Error(data.error || '无法生成兼容预览');
           setPreviewInfo(data.preview);
           const poll = async () => {
-            const statusResponse = await fetch(`/api/media-center/videos/${encodeURIComponent(videoId)}/preview`);
+            const statusResponse = await apiFetch(`/api/media-center/videos/${encodeURIComponent(videoId)}/preview`);
             const statusData = await statusResponse.json();
             if (!statusData.success) return;
             setPreviewInfo(current => selectedVideoIdRef.current === videoId || !current ? statusData.preview : current);
@@ -2588,7 +2616,7 @@ window.__ModuleLoader__.load({
       const handleCreateFolder = async () => {
         if (!newFolderName.trim()) return;
         try {
-          const res = await fetch('/api/media-center/folders', {
+          const res = await apiFetch('/api/media-center/folders', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ name: newFolderName.trim(), parent_id: newFolderParentId || null })
@@ -4376,7 +4404,7 @@ window.__ModuleLoader__.load({
                 style: buttonPrimaryStyle,
                 onClick: async () => {
                   if (singleMoveVideoId) {
-                    await fetch(`/api/media-center/videos/${singleMoveVideoId}`, {
+                    await apiFetch(`/api/media-center/videos/${singleMoveVideoId}`, {
                       method: 'PUT',
                       headers: { 'Content-Type': 'application/json' },
                       body: JSON.stringify({ folder_id: batchTargetFolderId || null })

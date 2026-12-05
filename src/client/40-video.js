@@ -223,7 +223,7 @@
       // 1. Load System Status
       const loadStatus = async () => {
         try {
-          const res = await fetch('/api/media-center/status');
+          const res = await apiFetch('/api/media-center/status');
           const data = await res.json();
           if (data.success) {
             setStatus(data);
@@ -241,7 +241,7 @@
       const loadFolders = async () => {
         const version = ++requestVersions.current.folders;
         try {
-          const res = await fetch('/api/media-center/folders');
+          const res = await apiFetch('/api/media-center/folders');
           const data = await res.json();
           if (data.success && version === requestVersions.current.folders) {
             setFolders(data.folders || []);
@@ -268,7 +268,7 @@
           if (status) url += `&status=${encodeURIComponent(status)}`;
           if (finalSortBy) url += `&sort_by=${encodeURIComponent(finalSortBy)}`;
           if (finalSortDir) url += `&sort_dir=${encodeURIComponent(finalSortDir)}`;
-          const res = await fetch(url);
+          const res = await apiFetch(url);
           const data = await res.json();
           if (data.success && version === requestVersions.current.videos) {
             setVideos(data.videos || []);
@@ -306,7 +306,7 @@
           if (view.status) url += `&status=${encodeURIComponent(view.status)}`;
           if (parsedSort.sortBy) url += `&sort_by=${encodeURIComponent(parsedSort.sortBy)}`;
           if (parsedSort.sortDir) url += `&sort_dir=${encodeURIComponent(parsedSort.sortDir)}`;
-          const res = await fetch(url);
+          const res = await apiFetch(url);
           const data = await res.json();
           if (view.folderId !== viewRef.current.folderId || view.query !== viewRef.current.query || view.status !== viewRef.current.status) return;
           if (data.success) {
@@ -329,7 +329,7 @@
         if (!silent) viewRef.current.videoId = videoId;
         const version = ++requestVersions.current.detail;
         try {
-          const res = await fetch(`/api/media-center/videos/${videoId}`);
+          const res = await apiFetch(`/api/media-center/videos/${videoId}`);
           const data = await res.json();
           if (data.success && data.video && version === requestVersions.current.detail &&
               viewRef.current.videoId === videoId && (!silent || !editingRef.current)) {
@@ -375,7 +375,7 @@
         setIsImporting(true);
         const poll = async () => {
           try {
-            const response = await fetch(`/api/media-center/import-jobs/${encodeURIComponent(importProgress.id)}`);
+            const response = await apiFetch(`/api/media-center/import-jobs/${encodeURIComponent(importProgress.id)}`);
             if (response.status === 404) {
               if (!cancelled) {
                 setImportProgress({ status: 'interrupted', error: '后台任务已不可查询；可从此处继续本次导入。' });
@@ -428,7 +428,7 @@
         setPreviewInfo(null);
         if (!id) return;
         let cancelled = false;
-        fetch(`/api/media-center/videos/${encodeURIComponent(id)}/preview`)
+        apiFetch(`/api/media-center/videos/${encodeURIComponent(id)}/preview`)
           .then(response => response.json())
           .then(data => {
             if (cancelled || !data.success) return;
@@ -444,7 +444,7 @@
 
       const loadCacheUsage = async () => {
         try {
-          const response = await fetch('/api/media-center/cache');
+          const response = await apiFetch('/api/media-center/cache');
           const data = await response.json();
           if (data.success) setCacheUsage(data.usage || null);
         } catch {}
@@ -454,7 +454,7 @@
         if (!window.confirm(scope === 'previews' ? '仅清理兼容预览缓存？源视频与故事板不受影响。' : '清理故事板、预览、关键帧和音乐特征缓存？源视频不受影响，故事板需要重新生成。')) return;
         setCacheBusy(true);
         try {
-          const response = await fetch('/api/media-center/cache/clear', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ scope }) });
+          const response = await apiFetch('/api/media-center/cache/clear', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ scope }) });
           const data = await response.json();
           if (!response.ok || !data.success) throw new Error(data.error || '清理缓存失败');
           setCacheUsage(data.usage || null);
@@ -466,7 +466,7 @@
       // 5. Load AI Settings
       const loadAiCatalog = async () => {
         try {
-          const response = await fetch('/api/media-center/ai-models');
+          const response = await apiFetch('/api/media-center/ai-models');
           const catalog = await response.json();
           if (!response.ok || !catalog.success) throw new Error('无法加载 DSH 模型列表');
           setAiProviders(catalog.providers || []);
@@ -477,7 +477,7 @@
       };
       const loadAiSettings = async () => {
         try {
-          const res = await fetch('/api/media-center/ai-settings');
+          const res = await apiFetch('/api/media-center/ai-settings');
           const data = await res.json();
           if (data.success) {
             setAiMode(data.mode || 'dsh');
@@ -501,7 +501,7 @@
         setShotPromptLoaded(false);
         setShotPromptError('');
         try {
-          const response = await fetch('/api/media-center/shot-analysis-settings');
+          const response = await apiFetch('/api/media-center/shot-analysis-settings');
           const data = await response.json();
           if (!response.ok || !data.success || typeof data.prompt !== 'string' || typeof data.default_prompt !== 'string') {
             throw new Error(data.error || '无法读取镜头深度分析提示词');
@@ -518,7 +518,7 @@
       const saveShotAnalysisSettings = async () => {
         if (!shotPromptLoaded) throw new Error('镜头深度分析提示词尚未加载，未保存设置');
         if (shotPrompt === shotPromptInitialRef.current) return;
-        const response = await fetch('/api/media-center/shot-analysis-settings', {
+        const response = await apiFetch('/api/media-center/shot-analysis-settings', {
           method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt: shotPrompt })
         });
         const data = await response.json();
@@ -535,7 +535,7 @@
           const url = dirPath
             ? `/api/media-center/fs/browse?dir=${encodeURIComponent(dirPath)}`
             : `/api/media-center/fs/browse`;
-          const res = await fetch(url);
+          const res = await apiFetch(url);
           const data = await res.json();
           if (data.success) {
             setBrowserData(data);
@@ -630,7 +630,7 @@
         setShotRunLoading(current => ({ ...current, [shotId]: true }));
         setShotRunError(current => ({ ...current, [shotId]: '' }));
         try {
-          const response = await fetch(shotAnalysisUrl(videoId, shotId, 'deep-analyses'));
+          const response = await apiFetch(shotAnalysisUrl(videoId, shotId, 'deep-analyses'));
           const data = await response.json();
           if (!response.ok || !data.success || !Array.isArray(data.runs)) throw new Error(data.error || '读取分析记录失败');
           if (shotRunVersionsRef.current[shotId] === version) setShotRuns(current => ({ ...current, [shotId]: data.runs }));
@@ -649,7 +649,7 @@
         setShotRunLoading(current => ({ ...current, [shotId]: true }));
         setShotRunError(current => ({ ...current, [shotId]: '' }));
         try {
-          const response = await fetch(shotAnalysisUrl(videoId, shotId, 'deep-analysis'), { method: 'POST' });
+          const response = await apiFetch(shotAnalysisUrl(videoId, shotId, 'deep-analysis'), { method: 'POST' });
           const data = await response.json();
           if (!response.ok || !data.success || !data.run) throw new Error(data.error || '镜头分析失败');
           if (shotRunVersionsRef.current[shotId] === version) {
@@ -672,7 +672,7 @@
         setApplyingShotRun(run.id);
         setShotRunError(current => ({ ...current, [shot.id]: '' }));
         try {
-          const response = await fetch(`/api/media-center/shot-analysis/${encodeURIComponent(run.id)}/apply`, {
+          const response = await apiFetch(`/api/media-center/shot-analysis/${encodeURIComponent(run.id)}/apply`, {
             method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ fields })
           });
           const data = await response.json();
@@ -760,7 +760,7 @@
         if (video && (video.status === 'queued' || video.status === 'analyzing')) return;
         setAiAnalyzingId(videoId);
         try {
-          const res = await fetch(`/api/media-center/videos/${videoId}/ai-analyze`, { method: 'POST' });
+          const res = await apiFetch(`/api/media-center/videos/${videoId}/ai-analyze`, { method: 'POST' });
           const data = await res.json();
           if (data.success) {
             const audit = data.audit;
@@ -807,7 +807,7 @@
         setVideos(current => current.map(v => ids.includes(v.id) ? { ...v, status: 'queued' } : v));
         setSelectedVideo(current => current && ids.includes(current.id) ? { ...current, status: 'queued' } : current);
         try {
-          const res = await fetch('/api/media-center/videos/batch-ai-analyze', {
+          const res = await apiFetch('/api/media-center/videos/batch-ai-analyze', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ video_ids: ids })
@@ -833,7 +833,7 @@
       // Save AI Settings
       const handleSaveAiSettings = async () => {
         try {
-          const res = await fetch('/api/media-center/ai-settings', {
+          const res = await apiFetch('/api/media-center/ai-settings', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -862,7 +862,7 @@
       const handleRenameFolder = async (folderId, newName) => {
         if (!newName || !newName.trim()) return;
         try {
-          const res = await fetch(`/api/media-center/folders/${folderId}`, {
+          const res = await apiFetch(`/api/media-center/folders/${folderId}`, {
             method: 'PUT',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ name: newName.trim() })
@@ -884,7 +884,7 @@
           return;
         }
         try {
-          const res = await fetch(`/api/media-center/folders/${folderId}`, { method: 'DELETE' });
+          const res = await apiFetch(`/api/media-center/folders/${folderId}`, { method: 'DELETE' });
           const data = await res.json();
           if (data.success) {
             if (selectedFolderId === folderId) {
@@ -904,7 +904,7 @@
           return;
         }
         try {
-          const res = await fetch(`/api/media-center/videos/${videoId}`, { method: 'DELETE' });
+          const res = await apiFetch(`/api/media-center/videos/${videoId}`, { method: 'DELETE' });
           const data = await res.json();
           if (data.success) {
             if (selectedVideo && selectedVideo.id === videoId) {
@@ -931,7 +931,7 @@
           return;
         }
         try {
-          const res = await fetch('/api/media-center/videos/batch-delete', {
+          const res = await apiFetch('/api/media-center/videos/batch-delete', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ video_ids: ids })
@@ -955,7 +955,7 @@
         const ids = Array.from(selectedVideoIds);
         if (ids.length === 0) return;
         try {
-          const res = await fetch('/api/media-center/videos/batch-move', {
+          const res = await apiFetch('/api/media-center/videos/batch-move', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -979,7 +979,7 @@
       const handleSaveMeta = async () => {
         if (!selectedVideo || !editingMeta) return;
         try {
-          const res = await fetch(`/api/media-center/videos/${selectedVideo.id}`, {
+          const res = await apiFetch(`/api/media-center/videos/${selectedVideo.id}`, {
             method: 'PUT',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(editingMeta)
@@ -1000,7 +1000,7 @@
       const handleSaveShots = async () => {
         if (!selectedVideo) return;
         try {
-          const res = await fetch('/api/media-center/shots', {
+          const res = await apiFetch('/api/media-center/shots', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -1022,7 +1022,7 @@
       const handleSaveAudio = async () => {
         if (!selectedVideo || !editingAudio) return;
         try {
-          const res = await fetch('/api/media-center/audio', {
+          const res = await apiFetch('/api/media-center/audio', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -1046,7 +1046,7 @@
           return;
         }
         try {
-          const res = await fetch('/api/media-center/settings', {
+          const res = await apiFetch('/api/media-center/settings', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ ffmpeg_path: ffmpegInput, ffprobe_path: ffprobeInput })
@@ -1081,7 +1081,7 @@
         rememberPendingImport(url, body);
         setImportProgress({ status: 'starting', total: null, completed: 0 });
         try {
-          const response = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+          const response = await apiFetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
           const data = await response.json();
           if (!response.ok || !data.success || !data.job?.id) throw new Error(data.error || '无法启动导入任务');
           try { window.sessionStorage.setItem('dsh-media-center-active-import', data.job.id); } catch {}
@@ -1102,7 +1102,7 @@
       const cancelVideoImport = async () => {
         if (!importProgress?.id) return;
         try {
-          const response = await fetch(`/api/media-center/import-jobs/${encodeURIComponent(importProgress.id)}`, { method: 'POST' });
+          const response = await apiFetch(`/api/media-center/import-jobs/${encodeURIComponent(importProgress.id)}`, { method: 'POST' });
           const data = await response.json();
           if (!response.ok || !data.success) throw new Error(data.error || '无法中断导入');
           setImportProgress(data.job);
@@ -1114,7 +1114,7 @@
       };
       const regenerateStoryboard = async (videoId) => {
         try {
-          const response = await fetch(`/api/media-center/videos/${encodeURIComponent(videoId)}/storyboard`, { method: 'POST' });
+          const response = await apiFetch(`/api/media-center/videos/${encodeURIComponent(videoId)}/storyboard`, { method: 'POST' });
           const data = await response.json();
           if (!response.ok || !data.success) throw new Error(data.error || '无法重新生成故事板');
           setVideos(current => current.map(video => video.id === videoId ? { ...video, storyboard_status: 'generating', storyboard_error: null } : video));
@@ -1122,13 +1122,13 @@
       };
       const clearCompatiblePreview = async (videoId) => {
         try {
-          await fetch(`/api/media-center/videos/${encodeURIComponent(videoId)}/preview`, { method: 'DELETE' });
+          await apiFetch(`/api/media-center/videos/${encodeURIComponent(videoId)}/preview`, { method: 'DELETE' });
           if (selectedVideo?.id === videoId) setPreviewInfo(current => current?.required ? { ...current, status: 'missing' } : current);
         } catch {}
       };
       const openInSystemPlayer = async (videoId) => {
         try {
-          const response = await fetch(`/api/media-center/videos/${encodeURIComponent(videoId)}/open`, { method: 'POST' });
+          const response = await apiFetch(`/api/media-center/videos/${encodeURIComponent(videoId)}/open`, { method: 'POST' });
           const data = await response.json();
           if (!response.ok || !data.success) throw new Error(data.error || '无法打开系统播放器');
         } catch (error) { alert('打开原视频失败：' + (error.message || '请检查源文件是否可用')); }
@@ -1137,12 +1137,12 @@
         if (!videoId) return;
         setPreviewInfo(current => current?.required ? { ...current, status: 'generating' } : current);
         try {
-          const response = await fetch(`/api/media-center/videos/${encodeURIComponent(videoId)}/preview`, { method: 'POST' });
+          const response = await apiFetch(`/api/media-center/videos/${encodeURIComponent(videoId)}/preview`, { method: 'POST' });
           const data = await response.json();
           if (!response.ok || !data.success) throw new Error(data.error || '无法生成兼容预览');
           setPreviewInfo(data.preview);
           const poll = async () => {
-            const statusResponse = await fetch(`/api/media-center/videos/${encodeURIComponent(videoId)}/preview`);
+            const statusResponse = await apiFetch(`/api/media-center/videos/${encodeURIComponent(videoId)}/preview`);
             const statusData = await statusResponse.json();
             if (!statusData.success) return;
             setPreviewInfo(current => selectedVideoIdRef.current === videoId || !current ? statusData.preview : current);
@@ -1186,7 +1186,7 @@
       const handleCreateFolder = async () => {
         if (!newFolderName.trim()) return;
         try {
-          const res = await fetch('/api/media-center/folders', {
+          const res = await apiFetch('/api/media-center/folders', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ name: newFolderName.trim(), parent_id: newFolderParentId || null })
@@ -2974,7 +2974,7 @@
                 style: buttonPrimaryStyle,
                 onClick: async () => {
                   if (singleMoveVideoId) {
-                    await fetch(`/api/media-center/videos/${singleMoveVideoId}`, {
+                    await apiFetch(`/api/media-center/videos/${singleMoveVideoId}`, {
                       method: 'PUT',
                       headers: { 'Content-Type': 'application/json' },
                       body: JSON.stringify({ folder_id: batchTargetFolderId || null })

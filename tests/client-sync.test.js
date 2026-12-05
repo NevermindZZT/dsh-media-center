@@ -24,7 +24,7 @@ function harness() {
     isMobile: false, encodeURIComponent, console,
     fetch: url => { const d = deferred(); pending.push({ ...d, url }); return d.promise; }
   });
-  vm.runInContext(code + '\nglobalThis.load = loadVideos;', context);
+  vm.runInContext('globalThis.apiFetch=(url,init)=>fetch(url,init);\n' + code + '\nglobalThis.load = loadVideos;', context);
   const reply = (request, videos) => request.resolve({ json: async () => ({ success: true, videos }) });
   return { context, pending, calls, reply, viewRef, versions, editingRef };
 }

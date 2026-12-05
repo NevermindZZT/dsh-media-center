@@ -37,12 +37,7 @@
       const primary=styles?.buttonPrimaryStyle||{...secondary,backgroundColor:'#2563eb',border:'1px solid #2563eb',color:'#fff',fontWeight:600};
       const smallButton={...secondary,padding:'3px 7px',fontSize:'11px',minHeight:'26px'};
       const listPre={whiteSpace:'pre-wrap',overflowWrap:'anywhere',fontSize:'11px',color:'var(--dsw-alias-label-secondary)'};
-      const call=async(url,options)=>{
-        const response=await fetch(url,options);
-        let data;try{data=await response.json();}catch{throw new Error('音乐库服务响应无效');}
-        if(!response.ok||data?.success===false)throw new Error(data?.error||'音乐库操作失败');
-        return data;
-      };
+      const call=(url,options={})=>requestJSON(url,{...options,label:'音乐库'});
       const loadLibrary=async(nextQuery=query,nextLicense=licenseFilter,keepSelected=true)=>{
         setLoading(true);setError('');
         try{
@@ -60,7 +55,7 @@
        const loadFeatures=async(id,aid)=>{
          if(!id||!aid){setFeatures(null);return;}
          try{
-           const response=await fetch(`/api/media-center/music/${encodeURIComponent(id)}/analysis/features?analysis_id=${encodeURIComponent(aid)}`);
+           const response=await apiFetch(`/api/media-center/music/${encodeURIComponent(id)}/analysis/features?analysis_id=${encodeURIComponent(aid)}`);
            if(!response.ok)throw new Error('特征数据不可用');
            const buffer=await response.arrayBuffer();
            setFeatures({data:new Uint8Array(buffer),columns:Number(response.headers.get('x-feature-columns'))||0,
