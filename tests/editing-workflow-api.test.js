@@ -89,7 +89,7 @@ test('multi-folder import tool uses selected parent and safe host service operat
 });
 
 test('music analysis detail tool returns bounded v2 structure',async()=>{
-  const f=fixture(),detail=f.tool('media_center_edit_music_analysis_detail');
+  const f=fixture(),detail=f.tool('media_center_music_analysis_detail');
   const analysis=await detail.execute({music_id:MUSIC,limit:1});
   assert.equal(analysis.analysis.bpm,120);
   assert.equal(analysis.analysis.beats.quarter_times.length,1);
@@ -145,9 +145,9 @@ test('origin protection and input failures do not disclose internal exception de
 
 test('tools preview an Agent-created project and save only after explicit confirmation',async()=>{
   const f=fixture();
-  const confirm=f.tool('media_center_edit_music_confirm_personal');
-  const save=f.tool('media_center_edit_save_project');
-  const previewTool=f.tool('media_center_edit_preview_project');
+  const confirm=f.tool('media_center_music_confirm_personal');
+  const save=f.tool('media_center_project_save');
+  const previewTool=f.tool('media_center_project_preview');
   const project={schema_version:1,title:'旅行',rationale:'由当前会话 Agent 编排',fps:{num:30,den:1},duration_frames:30,canvas:{width:1920,height:1080,aspect:'16:9'},tracks:{video:[{id:'clip1',source:{id:'vid_a',duration_seconds:10},source_in_seconds:0,source_out_seconds:1,timeline_start_frame:0,timeline_end_frame:30,evidence:{shot_id:'shot_a'}}],music:[{id:'m0',source:{id:MUSIC,duration_seconds:5},source_in_seconds:0,source_out_seconds:1,timeline_start_frame:0,timeline_end_frame:30,rights:{status:'confirmed',scope:'个人分享',note:'用户声明'}}]}};
   assert.equal((await confirm.execute({music_id:MUSIC,confirmed:false})).success,false);
   assert.equal((await save.execute({preview_id:PREVIEW,confirmed:false})).success,false);
@@ -165,7 +165,7 @@ test('tools preview an Agent-created project and save only after explicit confir
   assert.equal(schema.properties.tracks.properties.music.minItems,1);assert.equal(schema.properties.tracks.properties.music.maxItems,1);
   assert.ok(schema.properties.tracks.properties.music.items.required.includes('rights'));
   assert.match(previewTool.description,/不调用模型/);
-  const compose=f.tool('media_center_edit_compose_project');
+  const compose=f.tool('media_center_project_compose');
   assert.ok(compose);
   assert.deepEqual(compose.parameters.required,['title','rationale','shot_refs','music_id']);
   assert.equal(compose.parameters.properties.shot_refs.items.properties.shot_id.type,'string');
@@ -184,8 +184,8 @@ test('plugin entry binds save to the exact server-held project preview',async t=
   process.chdir(root);
   apply({llm:{},attachments:{},webServer:{register:()=>()=>{}},tools:{register:d=>{defs.push(d);return()=>{};}},effect:fn=>{dispose=fn();}},{});
   const project={schema_version:1,title:'trusted',rationale:'Agent authored',fps:{num:30,den:1},duration_frames:30,tracks:{video:[{id:'clip1',source:{id:'vid_a',duration_seconds:10},source_in_seconds:0,source_out_seconds:1,timeline_start_frame:0,timeline_end_frame:30,evidence:{shot_id:'shot_a'}}],music:[{id:'m0',source:{id:MUSIC,duration_seconds:5},source_in_seconds:0,source_out_seconds:1,timeline_start_frame:0,timeline_end_frame:30,rights:{status:'confirmed',scope:'个人分享',note:'用户声明'}}]}};
-  const preview=defs.find(d=>d.name==='media_center_edit_preview_project');
-  const save=defs.find(d=>d.name==='media_center_edit_save_project');
+  const preview=defs.find(d=>d.name==='media_center_project_preview');
+  const save=defs.find(d=>d.name==='media_center_project_save');
   const result=await preview.execute({project}); assert.equal(result.success,true); assert.equal(result.preview_id,PREVIEW);
   result.project.title='tampered';
   const denied=await save.execute({preview_id:PREVIEW,confirmed:false});assert.equal(denied.success,false);assert.equal(saved,undefined);
@@ -207,7 +207,7 @@ test('structured project validation errors are passed through to HTTP and Agent 
   assert.equal(response.status,400);
   assert.equal(response.body.error.code,'PROJECT_VALIDATION_FAILED');
   assert.equal(response.body.error.errors[0].path,'$.tracks.video[1]');
-  const tool=f.tool('media_center_edit_preview_project');
+  const tool=f.tool('media_center_project_preview');
   const result=await tool.execute({project:{schema_version:1}});
   assert.equal(result.success,false);
   assert.equal(result.errors[0].code,'TRACK_GAP');
@@ -216,7 +216,7 @@ test('structured project validation errors are passed through to HTTP and Agent 
 test('Jamendo tool never accepts or exposes client ID in schema or result',async()=>{
   const f=fixture(), old=process.env.JAMENDO_CLIENT_ID;process.env.JAMENDO_CLIENT_ID='secret-jamendo';
   try {
-    const tool=f.tool('media_center_edit_jamendo_search');
+    const tool=f.tool('media_center_music_jamendo_search');
     assert.equal(tool.parameters.properties.clientId,undefined);
     const result=await tool.execute({query:'travel'},{signal:undefined});
     assert.equal(result.success,true); assert.doesNotMatch(JSON.stringify(result),/secret-jamendo/);

@@ -23,7 +23,7 @@ function fixture(service) {
 test('registers the three schemas while preserving existing tools and disposal', () => {
   const f = fixture();
   for (const name of ['media_center_analyze_shot','media_center_get_shot_analysis','media_center_apply_shot_analysis',
-    'media_center_list_folders','media_center_search_videos','media_center_get_video','media_center_export_project']) assert.ok(f.defs.has(name));
+    'media_center_list_folders','media_center_search_videos','media_center_get_video','media_center_project_export']) assert.ok(f.defs.has(name));
   const apply = f.defs.get('media_center_apply_shot_analysis');
   assert.deepEqual(apply.parameters.required, ['run_id', 'fields', 'confirmed']);
   assert.deepEqual(apply.parameters.properties.fields.items.enum, SHOT_ANALYSIS_FIELDS);

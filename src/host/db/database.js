@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { applySchema } from './schema.js';
 
 export class VideoDatabase {
   constructor(options = {}) {
@@ -84,157 +85,9 @@ export class VideoDatabase {
 
   initDb() {
     this.db = new DatabaseSync(this.dbPath);
-    this.db.exec('PRAGMA foreign_keys = ON;');
-
-    // 1. Settings Table
-    this.db.exec(`
-      CREATE TABLE IF NOT EXISTS settings (
-        key TEXT PRIMARY KEY,
-        value TEXT
-      );
-    `);
-
-    // 2. Folders Table (Supports Multi-level hierarchy)
-    this.db.exec(`
-      CREATE TABLE IF NOT EXISTS folders (
-        id TEXT PRIMARY KEY,
-        parent_id TEXT,
-        name TEXT NOT NULL,
-        relative_path TEXT NOT NULL,
-        source_dir_path TEXT,
-        level INTEGER NOT NULL DEFAULT 1,
-        sort_order INTEGER DEFAULT 0,
-        created_at TEXT DEFAULT (datetime('now', 'localtime')),
-        FOREIGN KEY(parent_id) REFERENCES folders(id) ON DELETE CASCADE
-      );
-    `);
-
-    // 3. Videos Table
-    this.db.exec(`
-      CREATE TABLE IF NOT EXISTS videos (
-        id TEXT PRIMARY KEY,
-        folder_id TEXT,
-        file_name TEXT NOT NULL,
-        file_path TEXT NOT NULL UNIQUE,
-        source_identity_json TEXT,
-        file_size INTEGER DEFAULT 0,
-        duration REAL DEFAULT 0,
-        width INTEGER DEFAULT 0,
-        height INTEGER DEFAULT 0,
-        fps REAL DEFAULT 0,
-        codec TEXT,
-        video_profile TEXT,
-        pix_fmt TEXT,
-        bitrate INTEGER DEFAULT 0,
-        audio_channels INTEGER DEFAULT 0,
-        sample_rate INTEGER DEFAULT 0,
-        status TEXT DEFAULT 'imported',
-        summary TEXT,
-        user_notes TEXT,
-        tags TEXT DEFAULT '[]',
-        storyboard_path TEXT,
-        storyboard_status TEXT NOT NULL DEFAULT 'not_started',
-        storyboard_error TEXT,
-        ai_model TEXT,
-        ai_prompt_tokens INTEGER DEFAULT 0,
-        ai_completion_tokens INTEGER DEFAULT 0,
-        ai_total_tokens INTEGER DEFAULT 0,
-        ai_latency_ms INTEGER DEFAULT 0,
-        ai_analyzed_at TEXT,
-        ai_error TEXT,
-        captured_at TEXT,
-        captured_at_source TEXT,
-        created_at TEXT DEFAULT (datetime('now', 'localtime')),
-        updated_at TEXT DEFAULT (datetime('now', 'localtime')),
-        FOREIGN KEY(folder_id) REFERENCES folders(id) ON DELETE SET NULL
-      );
-    `);
-
-    // Migration: ensure new AI audit columns exist on existing databases
-    try {
-      const videoCols = this.db.prepare("PRAGMA table_info(videos)").all().map(c => c.name);
-      if (!videoCols.includes('storyboard_status')) {
-        this.db.exec("ALTER TABLE videos ADD COLUMN storyboard_status TEXT NOT NULL DEFAULT 'not_started';");
-        this.db.exec("UPDATE videos SET storyboard_status = CASE WHEN storyboard_path IS NOT NULL AND storyboard_path != '' THEN 'ready' ELSE 'not_started' END;");
-      }
-      if (!videoCols.includes('storyboard_error')) this.db.exec('ALTER TABLE videos ADD COLUMN storyboard_error TEXT;');
-      if (!videoCols.includes('source_identity_json')) this.db.exec('ALTER TABLE videos ADD COLUMN source_identity_json TEXT;');
-      if (!videoCols.includes('ai_prompt_tokens')) this.db.exec("ALTER TABLE videos ADD COLUMN ai_prompt_tokens INTEGER DEFAULT 0;");
-      if (!videoCols.includes('ai_completion_tokens')) this.db.exec("ALTER TABLE videos ADD COLUMN ai_completion_tokens INTEGER DEFAULT 0;");
-      if (!videoCols.includes('ai_total_tokens')) this.db.exec("ALTER TABLE videos ADD COLUMN ai_total_tokens INTEGER DEFAULT 0;");
-      if (!videoCols.includes('ai_latency_ms')) this.db.exec("ALTER TABLE videos ADD COLUMN ai_latency_ms INTEGER DEFAULT 0;");
-      if (!videoCols.includes('ai_analyzed_at')) this.db.exec("ALTER TABLE videos ADD COLUMN ai_analyzed_at TEXT;");
-      if (!videoCols.includes('ai_error')) this.db.exec('ALTER TABLE videos ADD COLUMN ai_error TEXT;');
-      if (!videoCols.includes('video_profile')) this.db.exec('ALTER TABLE videos ADD COLUMN video_profile TEXT;');
-      if (!videoCols.includes('pix_fmt')) this.db.exec('ALTER TABLE videos ADD COLUMN pix_fmt TEXT;');
-      if (!videoCols.includes('captured_at')) {
-        this.db.exec("ALTER TABLE videos ADD COLUMN captured_at TEXT;");
-      }
-      if (!videoCols.includes('captured_at_source')) {
-        this.db.exec("ALTER TABLE videos ADD COLUMN captured_at_source TEXT;");
-        // The old migration copied import timestamps; none of those values are trusted.
-        this.db.exec("UPDATE videos SET captured_at = NULL;");
-      }
-    } catch (e) {
-      console.warn('[VideoDatabase] Video table migration warning:', e.message);
-    }
-
-    // 4. Video Shots Table (Storyboards / Scenes)
-    this.db.exec(`
-      CREATE TABLE IF NOT EXISTS video_shots (
-        id TEXT PRIMARY KEY,
-        video_id TEXT NOT NULL,
-        shot_index INTEGER NOT NULL,
-        start_time REAL NOT NULL,
-        end_time REAL NOT NULL,
-        duration REAL NOT NULL,
-        shot_type TEXT,
-        camera_movement TEXT,
-        subject TEXT,
-        visual_description TEXT,
-        composition TEXT,
-        tags TEXT DEFAULT '[]',
-        quality_score REAL DEFAULT 3,
-        keyframe_path TEXT,
-        created_at TEXT DEFAULT (datetime('now', 'localtime')),
-        FOREIGN KEY(video_id) REFERENCES videos(id) ON DELETE CASCADE
-      );
-    `);
-
-    // 5. Video Audio Table (Transcripts, Beats, Silence Intervals)
-    this.db.exec(`
-      CREATE TABLE IF NOT EXISTS video_audio (
-        video_id TEXT PRIMARY KEY,
-        transcripts TEXT DEFAULT '[]',
-        bgm_type TEXT,
-        bgm_mood TEXT,
-        bpm REAL DEFAULT 0,
-        beats TEXT DEFAULT '[]',
-        silence_intervals TEXT DEFAULT '[]',
-        sfx_cues TEXT DEFAULT '[]',
-        updated_at TEXT DEFAULT (datetime('now', 'localtime')),
-        FOREIGN KEY(video_id) REFERENCES videos(id) ON DELETE CASCADE
-      );
-    `);
-
-    // 6. FTS5 Virtual Table for Fast Hybrid Search
-    try {
-      this.db.exec(`
-        CREATE VIRTUAL TABLE IF NOT EXISTS video_shots_fts USING fts5(
-          shot_id UNINDEXED,
-          video_id UNINDEXED,
-          subject,
-          visual_description,
-          shot_type,
-          camera_movement,
-          tags
-        );
-      `);
-    } catch (e) {
-      // In case FTS5 is not available in some environment
-      console.warn('[VideoDatabase] FTS5 setup warning:', e.message);
-    }
+    applySchema(this.db);
   }
+
 
   // ================= Setting Methods =================
   getSetting(key, defaultValue = null) {

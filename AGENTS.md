@@ -36,6 +36,13 @@
    - 数据库默认文件：`<WorkspaceRoot>/.dsh-media-center/media_center.db`。从旧版 `.dsh-video-manager/` 升级时首次启动自动迁移数据与缓存，并更新缓存路径；旧目录保留备份。
    - 衍生缓存默认目录：`<WorkspaceRoot>/.dsh-media-center/cache/`。
    - 必须通过 `.gitignore` 将新旧数据目录完整排除，防止大体积二进制缓存污染 Git 仓库。
+4. **功能模块化与边界（核心结构约束）**：
+   - Host 端按功能模块组织：`src/host/modules/{system,video,shot,music,project}/`，每个模块导出 `{ id, router, tools, describeError? }`。`api/router.js` 与 `tools/register-tools.js` 只做聚合，**禁止再往聚合层塞具体路由或工具定义**。
+   - 跨功能共用的能力必须落在 `src/host/core/`（素材指纹 `source-identity`、HTTP、流式响应、用户可见文案白名单）。**严禁在单个模块里另写一份等价实现**——视频与音乐曾各写一套指纹规则，导致 NAS 重挂载的修复只落到一侧。
+   - 基础表的建表与列迁移统一走 `src/host/db/schema.js`（并用 `PRAGMA user_version` 记录结构版本）；`database.js` 只负责连接与迁移编排，不再散落 DDL。音乐、项目等模块专属表由各自 store 幂等建表。
+   - URL 与工具命名遵循功能命名空间：音乐 `/music`、`media_center_music_*`；项目 `/projects`、`media_center_project_*`。禁止再新增 `/editing/` 前缀（旧路径只作为兼容别名）。
+   - 客户端源码放在 `src/client/*.js`，修改后必须执行 `npm run build:client` 重新生成 `client.js`；**禁止直接手改 `client.js`**。发布流水线会执行 `npm run check:client` 校验二者一致。
+   - 新增素材类型（例如图片库）时：新增 `src/host/modules/<name>/` 并登记到 `modules/registry.js`，新增 `src/client/NN-<name>.js` 并重建 bundle，同时更新本文件与 `docs/ARCHITECTURE.md`。
 
 ---
 
@@ -84,14 +91,14 @@
    - 如果用户要求导入多个文件夹，使用视频资产库的“导入文件夹”浏览器多选当前目录的直接子文件夹；系统会将其建在左侧当前选中素材分类下，并递归导入所选目录中的视频。Agent 工具 `media_center_import_subfolders` 只能传用户明确选定的目录，不能猜测本地路径。
    - 分镜是既有文字标注，不代表本轮 AI 已观看原片；请在会话中如实标明未核验的内容。
 2. **音乐与测量**：
-   - 使用 `media_center_edit_music_list` 检索本地音乐，`media_center_edit_music_analyze` 分析整首音频（最多600秒）。返回 `bpm`、`tempo_candidates`、`beats.quarter_times`（1/4 拍网格）、`beats.downbeats`、`sections` 和 `cut_candidates`。
+   - 使用 `media_center_music_list` 检索本地音乐，`media_center_music_analyze` 分析整首音频（最多600秒）。返回 `bpm`、`tempo_candidates`、`beats.quarter_times`（1/4 拍网格）、`beats.downbeats`、`sections` 和 `cut_candidates`。
    - BPM、拍点、小节和段落都是 DSP 估计值；半速/倍速候选必须如实展示，不能声称是乐谱真值。拍点由动态规划节拍跟踪给出，会跟随局部变速，因此相邻拍间隔不是固定值；不要把它描述成恒定节拍的刚性网格。`cut_candidates` 只是建议，不得自动写入项目时间线。
    - 不再有 `media_center_edit_music_confirm_beats`、`media_center_edit_music_set_styles` 或 `media_center_edit_music_spectrogram_interpret`。不要调用图像模型分析音乐，也不要再引用频谱图图片。
-   - Jamendo 只搜索元数据；它不是授权验证或自动下载。只有用户明确确认个人用途后，才能用 `media_center_edit_music_confirm_personal` 记录其声明。
+   - Jamendo 只搜索元数据；它不是授权验证或自动下载。只有用户明确确认个人用途后，才能用 `media_center_music_confirm_personal` 记录其声明。
 3. **会话内反复编排**：
    - Agent 在对话中根据用户创作需求、候选镜头、真实音乐元数据/测量摘要提出想法；展示后接受反馈并修改。此阶段不调用插件内的 AI 规划器，因为该规划器已移除。
-   - 形成 EditProject v1 时，视频与音乐 source 只引用素材库 ID（不传绝对路径）；时间线使用项目整数帧，视频片段必须提供现有 `shot_id` 或连续 `shot_ids` 证据，音乐必须为一条且含权利状态声明。不要把 DSP 估计的拍点写成“已确认拍点”；可用 `media_center_edit_compose_project` 按有序分镜自动计算时间线和帧边界，减少手工帧计算。
+   - 形成 EditProject v1 时，视频与音乐 source 只引用素材库 ID（不传绝对路径）；时间线使用项目整数帧，视频片段必须提供现有 `shot_id` 或连续 `shot_ids` 证据，音乐必须为一条且含权利状态声明。不要把 DSP 估计的拍点写成“已确认拍点”；可用 `media_center_project_compose` 按有序分镜自动计算时间线和帧边界，减少手工帧计算。
 4. **预览与用户授权保存**：
-   - 调用 `media_center_edit_preview_project({ project })` 让插件核验工程结构、来源 ID、分镜范围、音乐成员、文件可用性和预览时源/标注快照。项目暂不持久化；工具返回规范化项目、警告和预览 ID。
-   - 在 DSH 会话中向用户展示完整规范化项目和警告；只有用户明确要求保存后，才调用 `media_center_edit_save_project({ preview_id, confirmed:true })`。保存只能提交该服务端预览 ID，不能替换内容。
-   - 保存后的项目会出现在“项目库”，可用 `media_center_edit_projects` 查询、`media_center_edit_update_project` 修订，或用 `media_center_export_project` 按项目 ID 导出 `.prproj` / FCPXML / Premiere XML，并可指定本机绝对导出目录。`.prproj` 依赖本机 Python 3 + `py-premiere`；剪映对导入格式的实际兼容性仍需用户验证，不得承诺直接打开。
+   - 调用 `media_center_project_preview({ project })` 让插件核验工程结构、来源 ID、分镜范围、音乐成员、文件可用性和预览时源/标注快照。项目暂不持久化；工具返回规范化项目、警告和预览 ID。
+   - 在 DSH 会话中向用户展示完整规范化项目和警告；只有用户明确要求保存后，才调用 `media_center_project_save({ preview_id, confirmed:true })`。保存只能提交该服务端预览 ID，不能替换内容。
+   - 保存后的项目会出现在“项目库”，可用 `media_center_project_list` 查询、`media_center_project_update` 修订，或用 `media_center_project_export` 按项目 ID 导出 `.prproj` / FCPXML / Premiere XML，并可指定本机绝对导出目录。`.prproj` 依赖本机 Python 3 + `py-premiere`；剪映对导入格式的实际兼容性仍需用户验证，不得承诺直接打开。

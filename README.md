@@ -33,10 +33,29 @@ plugin_manager({ action: "install_bundle", target: "dsh-media-center" })
 👉 [**系统架构与深度设计规范文档 (docs/ARCHITECTURE.md)**](docs/ARCHITECTURE.md)
 
 - **[核心架构设计原则与红线](docs/ARCHITECTURE.md#2-核心架构设计原则与红线)**：物理源文件绝对只读 (Zero-Data-Loss)、Node 24 原生 ESM + 内置 node:sqlite 零编译依赖、4x4 故事板雪碧图节约 90%+ 视觉 Token、双轨驱动架构。
-- **[分层系统架构](docs/ARCHITECTURE.md#3-分层系统架构)**：Host 端（API/MediaEngine/AI/DB/Exporter）与 Client 端（React 响应式三栏工作台）深度协同。
-- **[核心数据模型与存储规范](docs/ARCHITECTURE.md#4-核心数据模型与存储规范)**：SQLite Schema、多级目录树、AI 分析耗时/Token 审计字段。
+- **[分层系统架构](docs/ARCHITECTURE.md#3-分层系统架构)**：Host 端按功能模块划分（system / video / shot / music / project），每个模块自带路由、工具与存储；Client 端按功能拆分为 `src/client/*.js` 部件，零依赖拼接为单一 bundle。
+- **[核心数据模型与存储规范](docs/ARCHITECTURE.md#4-核心数据模型与存储规范)**：SQLite Schema（`db/schema.js` 统一建表 + `PRAGMA user_version`）、多级目录树、AI 分析耗时/Token 审计字段。
 - **[关键业务流水线设计](docs/ARCHITECTURE.md#5-关键业务流水线设计)**：素材镜像导入、视听特征提取、直驱多模态分析、Agent 剪辑召回、项目库管理与 `.prproj`/FCPXML/Premiere XML 工程导出。
 - **[Web 工作台与响应式设计](docs/ARCHITECTURE.md#6-web-工作台-client-ui-架构与响应式设计)**：桌面端 Resizable Splitter 调宽算法、移动端小屏断点（`< 840px`）单栏流式分段。
+
+---
+
+## 代码组织（功能模块化）
+
+```
+src/host/
+  core/         跨功能共享内核：素材指纹、HTTP 工具、错误文案白名单、流式响应
+  db/           连接与 schema（database.js 只负责连接与迁移编排，schema.js 是唯一建表入口）
+  modules/      system / video / shot / music / project，每个目录自带 routes.js + tools.js + index.js
+    registry.js 模块清单：新增素材类型只需在这里追加一项
+  api/router.js 只做分发，约 80 行
+  tools/register-tools.js 只做注册，约 30 行
+
+src/client/     00-bootstrap / 10-shared-ui / 20-music / 30-project / 40-video / 99-register
+scripts/build-client.mjs 零依赖拼接，生成单文件 client.js（npm run build:client）
+```
+
+功能模块契约固定为 `{ id, router, tools, describeError? }`：路由未命中返回 `false`，由 `api/router.js` 交给下一个模块；工具定义由模块产出，注册层统一挂载。新增图片库时只需新增 `src/host/modules/image/` 与 `src/client/50-image.js`，并在两处登记。
 
 ---
 
@@ -88,23 +107,23 @@ plugin_manager({ action: "install_bundle", target: "dsh-media-center" })
 | `media_center_update_audio_info` | 写入或校正语音转录字幕时间轴、BGM 情绪/BPM、音效（SFX）打点 | `{ video_id, transcripts?, bgm_mood?, bpm?, sfx_cues? }` |
 | `media_center_update_video` | 更新视频全局摘要（summary）、业务标签（tags）与人工备注 | `{ video_id, summary?, tags?, user_notes?, status? }` |
 | `media_center_search_shots` | 跨视频进行分镜语义检索，根据自然语言召回最契合的镜头及其入出点 | `{ query, shot_type?, camera_movement?, min_duration?, limit? }` |
-| `media_center_edit_update_project` | 按项目 ID 和 revision 更新已保存的剪辑时间线 | `{ project_id, expected_revision, project }` |
-| `media_center_export_project` | 将已保存项目导出为 `.prproj`、FCPXML 或 Premiere XML，并可指定导出目录 | `{ project_id, format, include_source_audio?, destination_dir? }` |
+| `media_center_project_update` | 按项目 ID 和 revision 更新已保存的剪辑时间线 | `{ project_id, expected_revision, project }` |
+| `media_center_project_export` | 将已保存项目导出为 `.prproj`、FCPXML 或 Premiere XML，并可指定导出目录 | `{ project_id, format, include_source_audio?, destination_dir? }` |
 | `media_center_analyze_shot` | 仅生成单片段精读候选，不覆盖原标注 | `{ video_id, shot_id }` |
 | `media_center_get_shot_analysis` | 查询片段精读记录、候选和用量 | `{ video_id, shot_id, limit? }` |
 | `media_center_apply_shot_analysis` | 经用户明确授权后应用指定候选字段 | `{ run_id, fields, confirmed: true }` |
 | `media_center_configure_ffmpeg` | 查看或手动指定 `ffmpeg.exe` / `ffprobe.exe` 的绝对路径 | `{ ffmpeg_path?, ffprobe_path? }` |
-| `media_center_edit_music_list` | 搜索/分页读取本地音乐资产目录；授权只是用户声明 | `{ query?, license_status?, limit?, offset? }` |
-| `media_center_edit_music_import` | 将用户指定音频加入音乐资产目录（只引用，不复制） | `{ file_path, title?, artist?, source_name? }` |
-| `media_center_edit_music_remove` | 移除音乐目录记录，不删除磁盘文件 | `{ music_id }` |
-| `media_center_edit_music_confirm_personal` | 用户明确确认后记录个人分享声明 | `{ music_id, confirmed: true, license_note? }` |
-| `media_center_edit_music_analyze` | 本地 DSP 分析：BPM 与候选、动态规划拍点、1/4 拍网格、小节强拍、段落和变化卡点 | `{ music_id, duration_seconds? }` |
-| `media_center_edit_music_analysis_detail` | 读取版本化分析档案；返回段落、拍点、变化卡点与特征元数据 | `{ music_id, limit? }` |
-| `media_center_edit_jamendo_search` | 搜索 Jamendo 曲目元数据；不下载、不验证使用许可 | `{ query, limit?, offset? }` |
-| `media_center_edit_compose_project` | 按有序分镜引用自动查询边界、计算帧时间线、截取音乐并返回项目预览 | `{ title, rationale, shot_refs[], music_id, canvas?, fps? }` |
-| `media_center_edit_preview_project` | 校验 DSH Agent 在会话中迭代形成的结构化时间线；不调用第二个模型或保存 | `{ project: EditProjectV1 }` |
-| `media_center_edit_save_project` | 用户明确同意后保存当前服务端预览 ID | `{ preview_id, confirmed: true }` |
-| `media_center_edit_projects` | 列出或读取本机已保存的剪辑项目 | `{ project_id?, limit?, offset? }` |
+| `media_center_music_list` | 搜索/分页读取本地音乐资产目录；授权只是用户声明 | `{ query?, license_status?, limit?, offset? }` |
+| `media_center_music_import` | 将用户指定音频加入音乐资产目录（只引用，不复制） | `{ file_path, title?, artist?, source_name? }` |
+| `media_center_music_remove` | 移除音乐目录记录，不删除磁盘文件 | `{ music_id }` |
+| `media_center_music_confirm_personal` | 用户明确确认后记录个人分享声明 | `{ music_id, confirmed: true, license_note? }` |
+| `media_center_music_analyze` | 本地 DSP 分析：BPM 与候选、动态规划拍点、1/4 拍网格、小节强拍、段落和变化卡点 | `{ music_id, duration_seconds? }` |
+| `media_center_music_analysis_detail` | 读取版本化分析档案；返回段落、拍点、变化卡点与特征元数据 | `{ music_id, limit? }` |
+| `media_center_music_jamendo_search` | 搜索 Jamendo 曲目元数据；不下载、不验证使用许可 | `{ query, limit?, offset? }` |
+| `media_center_project_compose` | 按有序分镜引用自动查询边界、计算帧时间线、截取音乐并返回项目预览 | `{ title, rationale, shot_refs[], music_id, canvas?, fps? }` |
+| `media_center_project_preview` | 校验 DSH Agent 在会话中迭代形成的结构化时间线；不调用第二个模型或保存 | `{ project: EditProjectV1 }` |
+| `media_center_project_save` | 用户明确同意后保存当前服务端预览 ID | `{ preview_id, confirmed: true }` |
+| `media_center_project_list` | 列出或读取本机已保存的剪辑项目 | `{ project_id?, limit?, offset? }` |
 
 ---
 
@@ -129,9 +148,9 @@ plugin_manager({ action: "install_bundle", target: "dsh-media-center" })
 5. 项目编排与工程导出
    用户提问: "帮我找一段带有日照金山的开篇大远景，接一段藏寨炊烟中景"
    Agent ➔ media_center_search_shots({ query: "日照金山 大远景" })
-   Agent ➔ media_center_edit_preview_project({ project: { ... } })
-   用户确认后 ➔ media_center_edit_save_project({ preview_id, confirmed: true })
-   项目库查看/编辑 ➔ media_center_export_project({ project_id, format: "prproj", destination_dir: "D:\\Exports" })
+   Agent ➔ media_center_project_preview({ project: { ... } })
+   用户确认后 ➔ media_center_project_save({ preview_id, confirmed: true })
+   项目库查看/编辑 ➔ media_center_project_export({ project_id, format: "prproj", destination_dir: "D:\\Exports" })
    可导出原生 .prproj（Windows 剪映）、FCPXML 或 Premiere XML；剪映实际导入兼容性仍需验证。
 ```
 
@@ -155,9 +174,9 @@ plugin_manager({ action: "install_bundle", target: "dsh-media-center" })
 
 创意讨论、选曲决定、时间线编排和多轮修改均在 DSH 会话 Agent 中完成，避免插件内第二个模型界面与会话割裂。Agent 在对话中调用素材检索、视频/分镜详情、本地音乐库、只读音频测量与 Jamendo 元数据工具；它依据用户审阅的候选素材与实测摘要构造结构化剪辑项目，并可多轮修改。
 
-当用户要求预览时，`media_center_edit_preview_project` 只校验 project v1、素材库 ID、分镜范围、时间线帧边界、音乐库成员、源文件可用性和授权状态，不调用模型、不写数据库、不修改或复制源素材。预览会返回规范化项目与服务端 30 分钟预览 ID；素材文件以 realpath 与文件系统属性弱指纹进行前后检查（非内容哈希），分镜更新后旧预览会失效。
+当用户要求预览时，`media_center_project_preview` 只校验 project v1、素材库 ID、分镜范围、时间线帧边界、音乐库成员、源文件可用性和授权状态，不调用模型、不写数据库、不修改或复制源素材。预览会返回规范化项目与服务端 30 分钟预览 ID；素材文件以 realpath 与文件系统属性弱指纹进行前后检查（非内容哈希），分镜更新后旧预览会失效。
 
-用户查看完整预览并明确要求保存后，Agent 可调用 `media_center_edit_save_project`，只提交服务端预览 ID，不接受客户端替换工程内容。保存结果可在“项目库”页签查看、编辑和导出，也可通过 `media_center_edit_projects` 查询。Agent 应将瞬态称为候选，不能伪称强拍/精确卡点；音乐许可状态是用户声明，未经独立验证。`.prproj` 依赖本机 Python 3 与 `py-premiere`（`pip install py-premiere`）；FCPXML / Premiere XML 不依赖 Python。剪映对具体导入格式的支持仍需以实际版本验证。
+用户查看完整预览并明确要求保存后，Agent 可调用 `media_center_project_save`，只提交服务端预览 ID，不接受客户端替换工程内容。保存结果可在“项目库”页签查看、编辑和导出，也可通过 `media_center_project_list` 查询。Agent 应将瞬态称为候选，不能伪称强拍/精确卡点；音乐许可状态是用户声明，未经独立验证。`.prproj` 依赖本机 Python 3 与 `py-premiere`（`pip install py-premiere`）；FCPXML / Premiere XML 不依赖 Python。剪映对具体导入格式的支持仍需以实际版本验证。
 
 ---
 
@@ -222,8 +241,9 @@ python -m pip install py-premiere
 
 ## 开发与发布
 
-- 运行测试：`npm test`（等价于 `node --test`，178 个用例，全部基于 Node 内置能力，无第三方依赖）。
-- 纯 ESM 插件，**没有编译步骤**；发布的产物就是仓库内容（`index.js`、`client.js`、`src/`、`cordis.patch.yml` 等，见 `package.json` 的 `files`）。
+- 运行测试：`npm test`（等价于 `node --test`，187 个用例，全部基于 Node 内置能力，无第三方依赖）。
+- 纯 ESM 插件，**没有编译/打包依赖**；Host 端源码就是产物。Client 端源码按功能拆在 `src/client/`，由 `npm run build:client` 零依赖拼接为单文件 `client.js`（发布产物仍是仓库内容，见 `package.json` 的 `files`）。
+- 修改 `src/client/` 后必须重新生成 bundle；`npm run check:client` 会校验 `client.js` 与部件是否一致，CI 在发布前强制执行。
 
 发布由 tag 触发：
 
@@ -237,10 +257,11 @@ git push origin main --tags
 `.github/workflows/release.yml` 会依次执行：
 
 1. 校验 tag（`vX.Y.Z`）与 `package.json` 的 `version` 一致，不一致直接失败；
-2. `node --test` 跑完整测试；
-3. `npm pack` 生成 tarball；
-4. `npm publish --access public --provenance` 发布到 npm；
-5. 创建 GitHub Release，自动生成 release notes 并附加 `.tgz`。
+2. `npm run check:client` 校验 `client.js` 与 `src/client/` 部件一致；
+3. `node --test` 跑完整测试；
+4. `npm pack` 生成 tarball；
+5. `npm publish --access public --provenance` 发布到 npm；
+6. 创建 GitHub Release，自动生成 release notes 并附加 `.tgz`。
 
 首次发布前需要在仓库配置 **`NPM_TOKEN`** Secret（npm → Access Tokens → *Automation* 类型），并保持仓库为 **public**，否则 `--provenance` 会失败。
 

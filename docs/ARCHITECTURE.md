@@ -85,66 +85,96 @@
 
 ## 3. 分层系统架构
 
-系统整体分为 **Client 端（Web UI 工作台）**、**Host 端（Node.js 服务运行时）**、**数据与缓存持久层**，以及 **外部 AI 模型与下游剪辑生态**。
+系统分为 **Client 端（Web UI 工作台）**、**Host 端（Node.js 服务运行时）**、**数据与缓存持久层**，以及 **外部 AI 模型与下游剪辑生态**。
+
+Host 端不再按技术分层平铺，而是按**功能模块**组织：每个功能自带路由、Agent 工具与存储，
+再由两个极薄的聚合层拼接。这样新增一类素材（例如图片库）是"新增一个模块目录 + 一处登记"，
+而不是在路由、工具、建表三个巨型文件里各插一段。
 
 ```
-┌─────────────────────────────────────────────────────────────────────────────────────────┐
-│                                   DSH Web GUI (Client)                                  │
-│  ┌───────────────────────────────────────────────────────────────────────────────────┐  │
-│  │ 视频资产管理工作台 (注册于 sidebar.panellist 与 main 插槽)                         │  │
-│  │ ├─ 左栏：多级目录树 (展开/折叠、自底向上递归计数、··· 操作菜单、Resizable 调宽)    │  │
-│  │ ├─ 中栏：素材瀑布流/网格 (动态故事板快照、多选批量操作条、审计胶囊、检索过滤)      │  │
-│  │ ├─ 右栏：深度视听详情工作台 (HTML5视频播放器、分镜时间轴、音频/字幕、基础参数编辑)│  │
-│  │ └─ 浮层：可视化目录/文件浏览器 (磁盘盘符直达、批量多选导入、防重提交锁)           │  │
-│  └─────────────────────────────────────────▲─────────────────────────────────────────┘  │
-└────────────────────────────────────────────┼────────────────────────────────────────────┘
-                                             │ HTTP REST / HTTP 206 流媒体播放
-┌────────────────────────────────────────────▼────────────────────────────────────────────┐
-│                             DSH Plugin Host 端 (Node 24 ESM)                            │
-│                                                                                         │
-│  ┌───────────────────────────────────────────────────────────────────────────────────┐  │
-│  │ WebServer API 路由层 (src/host/api/router.js)                                     │  │
-│  │ ├─ 目录树与素材 CRUD 接口         ├─ HTTP 206 范围请求视频流分片播放              │  │
-│  │ ├─ 文件系统跨盘符动态浏览探测     ├─ 故事板大图与分镜关键帧静态服务               │  │
-│  │ └─ 单片/批量 AI 深度分析触发接口  ├─ 剪辑工程一键导出接口                         │  │
-│  └──────────────────┬───────────────────────────────┬────────────────────────────────┘  │
-│                     │                               │                                   │
-│  ┌──────────────────▼─────────────────┐   ┌─────────▼────────────────────────────────┐  │
-│  │ MediaEngine 媒体处理引擎           │   │ VideoAiAnalyzer 直驱分析引擎             │  │
-│  │ (src/host/media/engine.js)         │   │ (src/host/ai/video-analyzer.js)          │  │
-│  │ ├─ FFmpeg/FFprobe 环境分级探测     │   │ ├─ 自动继承 DSH Profile 凭据与模型       │  │
-│  │ ├─ 4x4 故事板雪碧图自适应合成      │   │ ├─ 4x4 故事板大图 Base64 视觉注入        │  │
-│  │ ├─ silencedetect 气口静音区间提取  │   │ ├─ 影视级 JSON 约束提示词模板渲染        │  │
-│  │ └─ 音频 Onset / BPM 节拍计算       │   │ └─ 耗时、Prompt/Completion Token 审计入库│  │
-│  └──────────────────┬─────────────────┘   └─────────┬────────────────────────────────┘  │
-│                     │                               │                                   │
-│  ┌──────────────────▼─────────────────┐   ┌─────────▼────────────────────────────────┐  │
-│  │ ProjectExporter 剪辑工程导出服务   │   │ ShotSearchService 分镜多维检索服务       │  │
-│  │ (src/host/export/project-exporter) │   │ (src/host/search/shot-search.js)         │  │
-│  │ ├─ 剪映电脑版草稿目录 (微秒时间戳) │   │ ├─ 中英文分词与 Bi-gram 索引分块         │  │
-│  │ ├─ Final Cut Pro XML (v1.9)        │   │ ├─ SQLite FTS5 倒排候选召回              │  │
-│  │ └─ CMX 3600 标准 EDL 时间线导出    │   │ └─ 景别、运镜、构图综合权重重排          │  │
-│  └──────────────────┬─────────────────┘   └─────────┬────────────────────────────────┘  │
-│                     │                               │                                   │
-│  ┌──────────────────▼───────────────────────────────▼────────────────────────────────┐  │
-│  │ Model-Facing Tools 注册层 (src/host/tools/register-tools.js)                     │  │
-│  │ 注册 11 个标准化 Tool 至 DSH 运行时，供 AI Agent 对话中调用                      │  │
-│  └──────────────────────────────────────────┬────────────────────────────────────────┘  │
-│                                             │ SQL 读写 / FTS 查询                       │
-│  ┌──────────────────────────────────────────▼────────────────────────────────────────┐  │
-│  │ VideoDatabase 本地存储层 (src/host/db/database.js)                                │  │
-│  │ 基于 Node.js 官方内置 node:sqlite (DatabaseSync)                                  │  │
-│  └──────────────────────────────────────────┬────────────────────────────────────────┘  │
-└─────────────────────────────────────────────┼───────────────────────────────────────────┘
-                                              │ 磁盘 I/O
-┌─────────────────────────────────────────────▼───────────────────────────────────────────┐
-│                                本地持久化与生态集成                                     │
-│  ├─ 数据库：<Workspace>/.dsh-media-center/media_center.db                             │
-│  ├─ 缓存池：<Workspace>/.dsh-media-center/cache/ (storyboards/, keyframes/, exports/)   │
-│  ├─ 外部模型：Zero-Plus / DeepSeek Vision / Qwen-VL 等多模态 LLM                         │
-│  └─ 剪辑软件：剪映 (JianYing) / Final Cut Pro / Premiere / 达芬奇 (DaVinci Resolve)     │
-└─────────────────────────────────────────────────────────────────────────────────────────┘
+┌──────────────────────────────────────────────────────────────────────────┐
+│ DSH Web GUI (Client)：src/client/*.js  →  scripts/build-client.mjs 拼接   │
+│  00-bootstrap  10-shared-ui  20-music  30-project  40-video  99-register  │
+└───────────────────────────────▲──────────────────────────────────────────┘
+                                │ HTTP REST / 206 分片流
+┌───────────────────────────────▼──────────────────────────────────────────┐
+│ Host (Node 24 ESM)                                                       │
+│                                                                          │
+│  api/router.js  ── 同源校验 + 路径归一化 + 依次询问模块（约 80 行）      │
+│        │                                                                 │
+│        ├─ modules/system   /status /settings /cache /fs /ai-settings     │
+│        ├─ modules/video    /folders /videos /import-jobs /keyframes      │
+│        ├─ modules/shot     /videos/:id/ai-analyze /shots /search/shots   │
+│        ├─ modules/music    /music /music/:id/analysis /jamendo/search    │
+│        └─ modules/project  /projects /projects/:id/export                │
+│        │                        ▲                                        │
+│        │                        └── modules/registry.js 组装清单         │
+│  tools/register-tools.js ── 逐模块注册工具（约 30 行）                   │
+│                                                                          │
+│  core/    source-identity（素材指纹，唯一实现）· http · stream · errors   │
+│  db/      database.js（连接 + 迁移编排）· schema.js（唯一建表入口）      │
+│  领域服务  media/（FFmpeg 引擎与导入作业）· ai/（多模态分析）             │
+│           music/（DSP 分析、档案、目录）· edit/（项目校验与编排）         │
+│           export/（工程导出）· search/（分镜检索）                       │
+└───────────────────────────────▲──────────────────────────────────────────┘
+                                │ 只读源文件 + 插件自有缓存
+┌───────────────────────────────┴──────────────────────────────────────────┐
+│ 本地持久化：<Workspace>/.dsh-media-center/media_center.db                 │
+│ 衍生缓存：cache/storyboards · keyframes · previews · music-features · exports │
+└──────────────────────────────────────────────────────────────────────────┘
 ```
+
+### 3.1 功能模块契约
+
+每个模块导出一个工厂，返回固定形状的对象：
+
+```js
+// src/host/modules/music/index.js
+export function createMusicModule(ctx) {
+  return {
+    id: 'music',
+    router: createMusicRouter(ctx),   // (request) => false | 已处理
+    tools: createMusicTools(ctx),     // [{ name, description, parameters, execute }]
+    describeError(error) {            // 可选：把内部异常投影成用户可见文案
+      return { status: 400, body: { success: false, error: '…' } };
+    }
+  };
+}
+```
+
+分发约定：
+
+1. `api/router.js` 依次调用 `module.router(request)`；
+2. 返回 `false` 表示未命中，交给下一个模块；其他返回值（含 `undefined`）表示已处理；
+3. 抛错时先问所属模块的 `describeError`，未命中再按 500 返回，绝不把内部异常原文直接回显；
+4. `tools/register-tools.js` 只负责 `ctx.tools.register` 与 output schema 挂载。
+
+### 3.2 共享内核（core/）
+
+| 文件 | 职责 | 为什么必须共享 |
+|---|---|---|
+| `core/source-identity.js` | 素材指纹与网络盘比对规则 | 视频导入与音乐库曾各写一套，NAS 重挂载的修复只落到一侧 |
+| `core/http.js` | JSON 响应、请求体解析、同源校验 | 每个模块都需要，重复实现必然跑偏 |
+| `core/stream.js` | 视频/音频/图片分片流 | Range 语义复杂，集中一处便于审计"只读" |
+| `core/errors.js` | 用户可见文案白名单 | 决定哪些错误可以回显，属于安全边界 |
+
+### 3.3 存储层
+
+`database.js` 只负责连接、目录准备与迁移编排，建表与列迁移全部收敛到 `db/schema.js`，
+并用 `PRAGMA user_version` 记录结构版本。音乐、项目等模块的专属表由各自 store 以
+`CREATE TABLE IF NOT EXISTS` 幂等创建，保证单独构造 store 的测试依然自洽。
+
+### 3.4 客户端源码与 bundle
+
+DSH 的 client 是"一个包一个 bundle"，运行时无法 `require` 相对源码文件。因此客户端源码按功能
+拆到 `src/client/`，由 `scripts/build-client.mjs` 零依赖拼接为单一 `client.js`：
+
+- `npm run build:client` 生成 `client.js`；
+- `npm run check:client` 校验产物与部件一致，发布流水线在测试前强制执行；
+- 拼接仍在同一个 `factory(require)` 闭包内，语义与拆分前完全一致。
+
+新增素材库时：新增 `src/host/modules/image/{index,routes,tools}.js`，在 `modules/registry.js`
+追加一项，新增 `src/client/50-image.js`，重新生成 bundle 即可。
 
 ---
 
@@ -168,6 +198,10 @@
 ### 4.2 数据库 Schema 深度设计
 
 数据库启用 `PRAGMA foreign_keys = ON;` 保障级联关系一致性。
+基础表与列迁移统一由 `src/host/db/schema.js` 的 `applySchema(db)` 创建，函数幂等，并用
+`PRAGMA user_version` 记录结构版本；`database.js` 只负责连接与迁移编排。
+音乐目录、音乐分析档案、剪辑项目这类模块专属表由各自 store 幂等建表，
+既保证单独构造 store 的测试自洽，也把"哪些表属于哪个功能"表达清楚。
 
 #### 1. 目录表 (`folders`)
 支持任意深度的多级树状结构，通过自引用 `parent_id` 组织：
@@ -417,10 +451,10 @@ CREATE VIRTUAL TABLE IF NOT EXISTS video_shots_fts USING fts5(
 
 创意讨论、选曲、叙事结构和反复编排均发生在 DSH 会话中。Agent 可按需调用素材检索、已有分镜详情、本地音乐目录、BPM/1/4 拍网格、段落与切点候选等工具；可先展示计划、接受反馈、再提交新版结构化候选。
 
-1. `media_center_edit_preview_project` 接收 Agent 生成的 EditProject v1。插件不调用模型，只核验项目结构、素材库 ID、音乐库成员、范围/时长、剪辑轨、源文件可读性和授权状态；客户端路径不被接受或写入项目。
+1. `media_center_project_preview` 接收 Agent 生成的 EditProject v1。插件不调用模型，只核验项目结构、素材库 ID、音乐库成员、范围/时长、剪辑轨、源文件可读性和授权状态；客户端路径不被接受或写入项目。
 2. 音乐通过本地引用目录试听和有界 PCM 测量；Jamendo 仅搜索元数据，不下载或核发许可。瞬态不等于节拍/强拍，插件会将节奏关系标注为未核验；自由文本也不能当作证据。
 3. 项目预览仅保存在服务器内存 30 分钟，不写入数据库；源文件以 realpath、dev/ino、size、mtime_ns 弱指纹及分镜字段快照检查（不是密码学内容哈希）。保存前会复核源及分镜是否变化。
-4. 用户在 DSH 会话明确确认后，Agent 调用保存工具；插件只接受服务端预览 ID 并将结构化项目写入 SQLite。之后用 `media_center_edit_projects` 在会话中查询项目。
+4. 用户在 DSH 会话明确确认后，Agent 调用保存工具；插件只接受服务端预览 ID 并将结构化项目写入 SQLite。之后用 `media_center_project_list` 在会话中查询项目。
 5. 保存后的项目出现在“项目库”页签，可查看时间线、编辑标题/片段顺序/入出点并导出 FCPXML 或 Premiere XML；剪辑软件兼容性仍需实际导入验证。
 
 ---
@@ -433,8 +467,8 @@ CREATE VIRTUAL TABLE IF NOT EXISTS video_shots_fts USING fts5(
 
 1. Agent 在 DSH 对话中理解需求，调用 `media_center_search_videos` / `media_center_search_shots` 找素材，用 `media_center_get_video` 查看现有分镜与范围；必要时触发故事板或精读。
 2. Agent 调用音乐库 list/analyze/detail 工具读取完整音轨（最多600秒）的 BPM、1/4 拍网格、小节强拍、段落和切点候选；特征栅格只供 UI 绘制，不进入 Agent 上下文。分析由本地 DSP 生成，不使用图像模型，不保存频谱图。选曲和最终剪辑编排仍由 DSH 会话 Agent 负责。
-3. Agent 在会话中提出并迭代 EditProject v1；调用 `media_center_edit_preview_project` 后向用户展示规范化项目及警告。插件只校验素材 ID、分镜边界、时长、轨道、文件属性和权利声明。
-4. 用户明确要求保存后，Agent 调用 `media_center_edit_save_project`；保存项目会出现在项目库，可通过 `media_center_edit_projects` 查询、`media_center_edit_update_project` 修订，或 `media_center_export_project` 按项目 ID 导出工程。
+3. Agent 在会话中提出并迭代 EditProject v1；调用 `media_center_project_preview` 后向用户展示规范化项目及警告。插件只校验素材 ID、分镜边界、时长、轨道、文件属性和权利声明。
+4. 用户明确要求保存后，Agent 调用 `media_center_project_save`；保存项目会出现在项目库，可通过 `media_center_project_list` 查询、`media_center_project_update` 修订，或 `media_center_project_export` 按项目 ID 导出工程。
 
 ### 5.7 项目库与工程导出流水线
 
@@ -451,6 +485,11 @@ CREATE VIRTUAL TABLE IF NOT EXISTS video_shots_fts USING fts5(
 ---
 
 ## 6. Web 工作台 (Client UI) 架构与响应式设计
+
+客户端源码按功能拆分为 `src/client/*.js` 部件（`00-bootstrap`、`10-shared-ui`、`20-music`、
+`30-project`、`40-video`、`99-register`），由 `scripts/build-client.mjs` 零依赖拼接为单文件
+`client.js`。DSH 的 client 是一包一 bundle，运行时无法 `require` 相对源码，因此拼接是
+"可读的源码组织"与"平台约束"之间唯一不需要打包器的折中；`npm run check:client` 保证产物与部件同步。
 
 ### 6.1 桌面端三栏布局与 Resizable Splitter
 - **左栏（目录树导航）**：
@@ -495,43 +534,83 @@ CREATE VIRTUAL TABLE IF NOT EXISTS video_shots_fts USING fts5(
 
 ### 7.1 WebServer REST API 契约一览
 
-Host 端在 `/api/media-center` 前缀下注册以下 HTTP 接口：
+Host 端在 `/api/media-center` 前缀下注册以下 HTTP 接口。路径按功能模块划分，`api/router.js` 只负责分发；
+1.x 的 `/editing/music`、`/editing/projects` 会由 `normalizeLegacyPath` 重写为下表路径。
 
-| 方法 | 路由路径 | 功能说明 | 核心参数 |
-|---|---|---|---|
-| `GET` | `/folders` | 获取层级目录树（含汇总统计） | - |
-| `POST` | `/folders` | 创建新分类目录 | `{ name, parent_id? }` |
-| `PUT` | `/folders/:id` | 重命名分类目录 | `{ name }` |
-| `DELETE` | `/folders/:id` | 删除目录（素材自动移入根目录） | - |
-| `GET` | `/videos` | 检索素材列表（支持多维排序） | `folder_id`, `status`, `query`, `tag`, `sort_by`, `sort_dir` |
-| `GET` | `/videos/:id` | 获取单视频完整详情 | `include_shots`, `include_audio` |
-| `PUT` | `/videos/:id` | 更新视频基本信息与备注 | `{ summary, tags, user_notes, folder_id, file_name }` |
-| `DELETE` | `/videos/:id` | 移出素材库（绝不删源文件） | - |
-| `POST` | `/videos/batch-delete` | 批量移出素材库 | `{ video_ids: string[] }` |
-| `POST` | `/videos/batch-move` | 批量移动素材分类 | `{ video_ids: string[], folder_id }` |
-| `POST` | `/videos/:id/shots` | 更新或保存分镜列表 | `{ shots: [...] }` |
-| `POST` | `/videos/:id/audio` | 更新音频与字幕信息 | `{ transcripts, bgm_mood, bpm }` |
-| `POST` | `/videos/:id/ai-analyze` | 直驱触发单片 AI 深度分析 | - |
-| `POST` | `/videos/batch-ai-analyze`| 批量排队触发 AI 分析 | `{ video_ids: string[] }` |
-| `POST` | `/videos/scan-dir` | 扫描本地物理文件夹镜像导入 | `{ directory_path, parent_id? }` |
-| `POST` | `/videos/import-files` | 创建异步导入任务（文件） | `{ file_paths: string[], folder_id? }` → `{ job, job_id }` |
-| `GET` | `/import-jobs/:id` | 轮询导入、去重与故事板进度 | - |
-| `POST` | `/import-jobs/:id` | 中断正在运行的导入任务 | - |
-| `POST` | `/videos/:id/open` | 用操作系统默认播放器打开原视频（不转码） | - |
-| `GET/POST` | `/videos/:id/preview` | 查询或启动 HEVC 等编码的 H.264 兼容预览转码 | - |
-| `DELETE` | `/videos/:id/preview` | 删除该视频的兼容预览缓存 | - |
-| `GET` | `/cache` | 统计故事板、预览、关键帧、音乐特征缓存占用 | - |
-| `POST` | `/cache/clear` | 清理衍生缓存（`scope: previews|all`） | `{ scope? }` |
-| `GET` | `/fs/browse` | 跨磁盘驱动器浏览本地目录/文件 | `dir_path` |
-| `GET` | `/stream/:id` | HTTP 206 视频分片流式播放；`?preview=1` 使用兼容转码缓存 | 支持 `Range: bytes=start-end` |
-| `POST` | `/storyboard/:id` | 强制重新生成当前视频故事板 | - |
-| `GET` | `/storyboard/:id` | 获取 4x4 故事板大图 JPEG | - |
-| `GET` | `/keyframe/:id/:idx` | 获取分镜关键帧 JPEG | - |
-| `GET` | `/editing/projects` | 项目库摘要列表 | `limit`, `offset` |
-| `GET/PUT/DELETE` | `/editing/projects/:id` | 读取、按 revision 更新或删除项目 | `{ project, expected_revision }` |
-| `POST` | `/editing/projects/:id/export` | 按项目 ID 导出 `.prproj` / FCPXML / Premiere XML | `{ format, include_source_audio?, destination_dir? }` |
-| `GET/POST`| `/settings` | 读取或更新全局配置 (FFmpeg等) | `{ ffmpeg_path, ffprobe_path }` |
-| `GET/POST`| `/ai-settings` | 读取或更新 AI 模型与提示词模板 | `{ ai_model, ai_prompt_template, ... }` |
+**system 模块（运行时配置）**
+
+| 方法 | 路由路径 | 功能说明 |
+|---|---|---|
+| `GET` | `/status` | 数据库路径、FFmpeg/FFprobe 探测结果与已保存设置 |
+| `POST` | `/settings` | 保存 `ffmpeg_path` / `ffprobe_path` 并立即重新探测 |
+| `GET` | `/cache` | 统计故事板、预览、关键帧、音乐特征缓存占用 |
+| `POST` | `/cache/clear` | 清理衍生缓存（`scope: previews` 或 `all`） |
+| `GET` | `/fs/browse` | 跨盘符浏览本地目录/文件 |
+| `GET/POST` | `/shot-analysis-settings` | 读取或更新单片段精读提示词（上限 16000 字符） |
+| `GET` | `/ai-models` | 列出可用的 DSH 服务商与模型（不返回凭据） |
+| `GET/POST` | `/ai-settings` | 读取或更新 AI 模型、推理档位、并发与重试设置 |
+
+**video 模块（视频库）**
+
+| 方法 | 路由路径 | 功能说明 |
+|---|---|---|
+| `GET/POST` | `/folders` | 读取分层目录树（含自底向上汇总）或新建分类 |
+| `PUT` | `/folders/:id` | 重命名分类 |
+| `DELETE` | `/folders/:id` | 删除分类（素材回到根目录，不删源文件） |
+| `POST` | `/folders/scan` | 扫描一个物理目录并递归镜像为分类 |
+| `POST` | `/folders/scan-selected` | 多选当前目录的直接子文件夹镜像导入 |
+| `GET` | `/videos` | 检索素材（目录、状态、关键词、标签、排序、分页） |
+| `GET` | `/videos/:id` | 单个视频详情（分镜、音频） |
+| `PUT` | `/videos/:id` | 更新摘要、标签、备注与所属分类 |
+| `DELETE` | `/videos/:id` | 移出素材库（只删数据库记录） |
+| `POST` | `/videos/batch-move` | 批量移动分类 |
+| `POST` | `/videos/batch-delete` | 批量移出素材库 |
+| `POST` | `/videos/import-files` | 创建异步导入任务（文件列表） |
+| `GET` | `/import-jobs/:id` | 轮询导入、去重与故事板进度 |
+| `POST` | `/import-jobs/:id` | 中断运行中的导入任务 |
+| `POST` | `/videos/:id/analyze` | 生成故事板与初始分镜切分 |
+| `GET/POST` | `/videos/:id/storyboard` | 获取或强制重建 4x4 故事板 JPEG |
+| `GET/POST/DELETE` | `/videos/:id/preview` | 查询、启动或清理 H.264 兼容预览 |
+| `GET` | `/videos/:id/stream` | HTTP 206 分片播放，`?preview=1` 走兼容预览缓存 |
+| `GET` | `/videos/:id/open` | 用系统默认播放器打开源视频 |
+| `GET` | `/keyframes/:file` | 分镜关键帧 JPEG |
+
+**shot 模块（分镜与 AI 分析）**
+
+| 方法 | 路由路径 | 功能说明 |
+|---|---|---|
+| `POST` | `/videos/:id/ai-analyze` | 单片直驱多模态分析 |
+| `POST` | `/videos/batch-ai-analyze` | 批量排队分析（按设置并发执行） |
+| `POST` | `/videos/:id/shots/:shotId/deep-analysis` | 生成单片段精读候选 |
+| `GET` | `/videos/:id/shots/:shotId/deep-analyses` | 列出该片段的历史候选与审计 |
+| `POST` | `/shot-analysis/:runId/apply` | 应用经用户授权的候选字段 |
+| `GET` | `/shot-analysis/:runId/storyboard` | 读取候选对应的采样故事板 |
+| `POST` | `/shots` | 批量写入分镜标注 |
+| `POST` | `/audio` | 写入音频、字幕与 BGM 信息 |
+| `GET` | `/search/shots` | 跨视频分镜语义检索 |
+
+**music 模块（音乐库）**
+
+| 方法 | 路由路径 | 功能说明 |
+|---|---|---|
+| `GET/POST` | `/music` | 分页检索本地音乐，或导入一条本地引用（不复制源文件） |
+| `GET/PUT/DELETE` | `/music/:id` | 读取、更新元数据或移出音乐库 |
+| `POST` | `/music/:id/analyze` | 本地 DSP 分析（最多 600 秒），返回拍点、段落与卡点 |
+| `POST` | `/music/:id/confirm-personal` | 记录用户对个人用途的声明（非版权验证） |
+| `GET` | `/music/:id/analysis` | 读取最新分析档案 |
+| `GET` | `/music/:id/analysis/features` | 读取频谱特征栅格（用于时间轴绘制） |
+| `GET` | `/music/:id/stream` | 音频分片播放（支持 Range） |
+| `POST` | `/music/jamendo/search` | 搜索 Jamendo 元数据（不下载、不代表授权） |
+
+**project 模块（项目库）**
+
+| 方法 | 路由路径 | 功能说明 |
+|---|---|---|
+| `GET` | `/projects` | 项目摘要列表 |
+| `POST` | `/projects/preview` | 校验并规范化待保存项目，返回一次性预览 ID |
+| `POST` | `/projects/commit` | 用户确认后按预览 ID 落库 |
+| `GET/PUT/DELETE` | `/projects/:id` | 读取、按 revision 更新或删除项目 |
+| `POST` | `/projects/:id/export` | 导出 `.prproj` / FCPXML / Premiere XML |
 
 ### 7.2 Model-Facing Agent Tools 契约一览
 
@@ -547,12 +626,12 @@ Host 端在 `/api/media-center` 前缀下注册以下 HTTP 接口：
 8. `media_center_update_audio_info`：回写音频、字幕与情绪打点。
 9. `media_center_update_video`：更新视频全局摘要、标签与状态。
 10. `media_center_search_shots`：跨素材分镜自然语言语义检索。
-11. `media_center_export_project`：按项目 ID 导出 `.prproj` / FCPXML / Premiere XML 工程，可选择导出目录。
+11. `media_center_project_export`：按项目 ID 导出 `.prproj` / FCPXML / Premiere XML 工程，可选择导出目录。
 12. `media_center_configure_ffmpeg`：查看或动态配置 FFmpeg 路径。
-13. `media_center_edit_preview_project`：校验并预览 Agent 编排的 EditProject。
-14. `media_center_edit_compose_project`：按有序分镜自动组装时间线并返回预览。
-15. `media_center_edit_save_project`：用户确认后保存服务端预览。
-16. `media_center_edit_update_project`：按 revision 修订已保存项目。
+13. `media_center_project_preview`：校验并预览 Agent 编排的 EditProject。
+14. `media_center_project_compose`：按有序分镜自动组装时间线并返回预览。
+15. `media_center_project_save`：用户确认后保存服务端预览。
+16. `media_center_project_update`：按 revision 修订已保存项目。
 
 ---
 
@@ -569,6 +648,7 @@ Host 端在 `/api/media-center` 前缀下注册以下 HTTP 接口：
 本工程在 [AGENTS.md](../AGENTS.md) 中严格约定了团队开发纪律：
 - **禁止私自 commit**：所有代码改动完成后必须保持工作区待审阅状态，由用户亲自验证无误并明确下达提交指令后方可提交。
 - **禁止私自打 Tag 或升版本**：常规“提交”指令只执行普通的 `git add` 与 `git commit`，严禁擅自修改 `package.json` 版本号，严禁擅自执行 `git tag`。
+- **客户端改动必须重建 bundle**：修改 `src/client/` 后运行 `npm run build:client`；发布流水线在测试前执行 `npm run check:client`，产物与源码不一致即失败。
 
 ---
 
@@ -582,3 +662,6 @@ Host 端在 `/api/media-center` 前缀下注册以下 HTTP 接口：
    除 FCPXML 外，支持直接生成达芬奇 `.drp` 脚本或基于 Python Scripting API 的直接时间线注入。
 4. **素材人脸与语音说话人聚类 (Face & Speaker Clustering)**：
    利用轻量离线模型对视频中的人物面孔和说话人声音进行无监督聚类，实现按人物角色过滤镜头素材。
+5. **图片素材库（规划中）**：
+   按 `modules/image/` 独立模块接入，复用 `folders` 目录树与 `core/source-identity` 指纹规则；
+   图片使用**独立数据表**而非复用 `videos`，并通过共享目录树视图提供按类型统计。图片只读，缓存仅存放缩略图与 EXIF 解码结果。

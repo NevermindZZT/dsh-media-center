@@ -31,6 +31,8 @@
     "access": "public"
   },
   "scripts": {
+    "build:client": "node scripts/build-client.mjs",
+    "check:client": "node scripts/build-client.mjs --check",
     "test": "node --test"
   },
   "exports": {
@@ -47,6 +49,7 @@
     "locale/*.json",
     "docs/**/*.md",
     "src/**/*.js",
+    "!src/client/**",
     "src/**/*.py"
   ],
   "dsh": {

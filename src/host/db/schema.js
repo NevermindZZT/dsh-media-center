@@ -1,0 +1,162 @@
+/**
+ * 本地库的唯一建表入口。
+ *
+ * 基础表（设置、目录、视频、分镜、音频、检索索引）与列迁移都收敛在这里，
+ * 并通过 PRAGMA user_version 记录结构版本，避免继续在业务类里散落 ALTER TABLE。
+ * 函数可重复执行：每次启动都会补建缺失表与缺失列。
+ */
+export const SCHEMA_VERSION = 1;
+
+export function applySchema(db) {
+    db.exec('PRAGMA foreign_keys = ON;');
+
+    // 1. Settings Table
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS settings (
+        key TEXT PRIMARY KEY,
+        value TEXT
+      );
+    `);
+
+    // 2. Folders Table (Supports Multi-level hierarchy)
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS folders (
+        id TEXT PRIMARY KEY,
+        parent_id TEXT,
+        name TEXT NOT NULL,
+        relative_path TEXT NOT NULL,
+        source_dir_path TEXT,
+        level INTEGER NOT NULL DEFAULT 1,
+        sort_order INTEGER DEFAULT 0,
+        created_at TEXT DEFAULT (datetime('now', 'localtime')),
+        FOREIGN KEY(parent_id) REFERENCES folders(id) ON DELETE CASCADE
+      );
+    `);
+
+    // 3. Videos Table
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS videos (
+        id TEXT PRIMARY KEY,
+        folder_id TEXT,
+        file_name TEXT NOT NULL,
+        file_path TEXT NOT NULL UNIQUE,
+        source_identity_json TEXT,
+        file_size INTEGER DEFAULT 0,
+        duration REAL DEFAULT 0,
+        width INTEGER DEFAULT 0,
+        height INTEGER DEFAULT 0,
+        fps REAL DEFAULT 0,
+        codec TEXT,
+        video_profile TEXT,
+        pix_fmt TEXT,
+        bitrate INTEGER DEFAULT 0,
+        audio_channels INTEGER DEFAULT 0,
+        sample_rate INTEGER DEFAULT 0,
+        status TEXT DEFAULT 'imported',
+        summary TEXT,
+        user_notes TEXT,
+        tags TEXT DEFAULT '[]',
+        storyboard_path TEXT,
+        storyboard_status TEXT NOT NULL DEFAULT 'not_started',
+        storyboard_error TEXT,
+        ai_model TEXT,
+        ai_prompt_tokens INTEGER DEFAULT 0,
+        ai_completion_tokens INTEGER DEFAULT 0,
+        ai_total_tokens INTEGER DEFAULT 0,
+        ai_latency_ms INTEGER DEFAULT 0,
+        ai_analyzed_at TEXT,
+        ai_error TEXT,
+        captured_at TEXT,
+        captured_at_source TEXT,
+        created_at TEXT DEFAULT (datetime('now', 'localtime')),
+        updated_at TEXT DEFAULT (datetime('now', 'localtime')),
+        FOREIGN KEY(folder_id) REFERENCES folders(id) ON DELETE SET NULL
+      );
+    `);
+
+    // Migration: ensure new AI audit columns exist on existing databases
+    try {
+      const videoCols = db.prepare("PRAGMA table_info(videos)").all().map(c => c.name);
+      if (!videoCols.includes('storyboard_status')) {
+        db.exec("ALTER TABLE videos ADD COLUMN storyboard_status TEXT NOT NULL DEFAULT 'not_started';");
+        db.exec("UPDATE videos SET storyboard_status = CASE WHEN storyboard_path IS NOT NULL AND storyboard_path != '' THEN 'ready' ELSE 'not_started' END;");
+      }
+      if (!videoCols.includes('storyboard_error')) db.exec('ALTER TABLE videos ADD COLUMN storyboard_error TEXT;');
+      if (!videoCols.includes('source_identity_json')) db.exec('ALTER TABLE videos ADD COLUMN source_identity_json TEXT;');
+      if (!videoCols.includes('ai_prompt_tokens')) db.exec("ALTER TABLE videos ADD COLUMN ai_prompt_tokens INTEGER DEFAULT 0;");
+      if (!videoCols.includes('ai_completion_tokens')) db.exec("ALTER TABLE videos ADD COLUMN ai_completion_tokens INTEGER DEFAULT 0;");
+      if (!videoCols.includes('ai_total_tokens')) db.exec("ALTER TABLE videos ADD COLUMN ai_total_tokens INTEGER DEFAULT 0;");
+      if (!videoCols.includes('ai_latency_ms')) db.exec("ALTER TABLE videos ADD COLUMN ai_latency_ms INTEGER DEFAULT 0;");
+      if (!videoCols.includes('ai_analyzed_at')) db.exec("ALTER TABLE videos ADD COLUMN ai_analyzed_at TEXT;");
+      if (!videoCols.includes('ai_error')) db.exec('ALTER TABLE videos ADD COLUMN ai_error TEXT;');
+      if (!videoCols.includes('video_profile')) db.exec('ALTER TABLE videos ADD COLUMN video_profile TEXT;');
+      if (!videoCols.includes('pix_fmt')) db.exec('ALTER TABLE videos ADD COLUMN pix_fmt TEXT;');
+      if (!videoCols.includes('captured_at')) {
+        db.exec("ALTER TABLE videos ADD COLUMN captured_at TEXT;");
+      }
+      if (!videoCols.includes('captured_at_source')) {
+        db.exec("ALTER TABLE videos ADD COLUMN captured_at_source TEXT;");
+        // The old migration copied import timestamps; none of those values are trusted.
+        db.exec("UPDATE videos SET captured_at = NULL;");
+      }
+    } catch (e) {
+      console.warn('[VideoDatabase] Video table migration warning:', e.message);
+    }
+
+    // 4. Video Shots Table (Storyboards / Scenes)
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS video_shots (
+        id TEXT PRIMARY KEY,
+        video_id TEXT NOT NULL,
+        shot_index INTEGER NOT NULL,
+        start_time REAL NOT NULL,
+        end_time REAL NOT NULL,
+        duration REAL NOT NULL,
+        shot_type TEXT,
+        camera_movement TEXT,
+        subject TEXT,
+        visual_description TEXT,
+        composition TEXT,
+        tags TEXT DEFAULT '[]',
+        quality_score REAL DEFAULT 3,
+        keyframe_path TEXT,
+        created_at TEXT DEFAULT (datetime('now', 'localtime')),
+        FOREIGN KEY(video_id) REFERENCES videos(id) ON DELETE CASCADE
+      );
+    `);
+
+    // 5. Video Audio Table (Transcripts, Beats, Silence Intervals)
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS video_audio (
+        video_id TEXT PRIMARY KEY,
+        transcripts TEXT DEFAULT '[]',
+        bgm_type TEXT,
+        bgm_mood TEXT,
+        bpm REAL DEFAULT 0,
+        beats TEXT DEFAULT '[]',
+        silence_intervals TEXT DEFAULT '[]',
+        sfx_cues TEXT DEFAULT '[]',
+        updated_at TEXT DEFAULT (datetime('now', 'localtime')),
+        FOREIGN KEY(video_id) REFERENCES videos(id) ON DELETE CASCADE
+      );
+    `);
+
+    // 6. FTS5 Virtual Table for Fast Hybrid Search
+    try {
+      db.exec(`
+        CREATE VIRTUAL TABLE IF NOT EXISTS video_shots_fts USING fts5(
+          shot_id UNINDEXED,
+          video_id UNINDEXED,
+          subject,
+          visual_description,
+          shot_type,
+          camera_movement,
+          tags
+        );
+      `);
+    } catch (e) {
+      // In case FTS5 is not available in some environment
+      console.warn('[VideoDatabase] FTS5 setup warning:', e.message);
+    }
+  db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`);
+}

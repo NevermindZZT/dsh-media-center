@@ -37,6 +37,9 @@ jobs:
             exit 1
           fi
 
+      - name: Verify client bundle is up to date
+        run: npm run check:client
+
       - name: Run tests
         run: node --test
 

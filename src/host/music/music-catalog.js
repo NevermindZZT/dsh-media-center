@@ -2,6 +2,12 @@ import fs from 'node:fs/promises';
 import fsSync from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import {
+  identityMatches as identityCurrent,
+  numericIdentityFromStat as identityOf,
+  parseIdentity,
+  sameIdentity as identitiesMatch
+} from '../core/source-identity.js';
 
 const AUDIO_EXTENSIONS = new Set(['.mp3', '.wav', '.flac', '.m4a', '.aac', '.ogg', '.opus', '.aiff', '.aif', '.wma']);
 const LICENSE_STATES = new Set(['unknown', 'personal_confirmed']);
@@ -26,29 +32,6 @@ function safeWebUrl(value) {
 function optionalNumber(value) {
   const n = typeof value === 'number' ? value : Number(value);
   return Number.isFinite(n) && n > 0 ? n : null;
-}
-function identityOf(stat) {
-  return { size:stat.size, mtimeMs:stat.mtimeMs, ctimeMs:stat.ctimeMs, dev:stat.dev, ino:stat.ino };
-}
-function identitiesMatch(left, right) {
-  return !!left && !!right && ['size','mtimeMs','ctimeMs','dev','ino'].every(key =>
-    typeof left[key] === 'number' && Number.isFinite(left[key]) && left[key] === right[key]);
-}
-// SMB/NAS 共享盘重新挂载后 ino/dev/ctime 会变化，而 size 与 mtime 保持稳定；
-// 因此仅对网络盘以 size + mtime（1ms 容差）判断内容是否变化，本地盘仍要求完整身份一致。
-function isRemotePath(filePath) {
-  return typeof filePath === 'string' && /^[\\/]{2}/.test(filePath);
-}
-function remoteIdentitiesMatch(left, right) {
-  if (!left || !right) return false;
-  if (!Number.isFinite(left.size) || left.size !== right.size) return false;
-  return Number.isFinite(left.mtimeMs) && Number.isFinite(right.mtimeMs) && Math.abs(left.mtimeMs - right.mtimeMs) <= 1;
-}
-function identityCurrent(imported, current, filePath) {
-  return isRemotePath(filePath) ? remoteIdentitiesMatch(imported, current) : identitiesMatch(imported, current);
-}
-function parseIdentity(value) {
-  try { return value ? JSON.parse(value) : null; } catch { return null; }
 }
 function readCurrentIdentity(filePath) {
   try {

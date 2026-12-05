@@ -391,6 +391,7 @@ window.__ModuleLoader__.load({
       { id: 'projects', label: '项目库', shortLabel: '项目', icon: 'film' }
     ];
 
+// shared-ui — 页签、页头、移动端导航、分栏与通用弹层的共享渲染函数
     function LibraryPageTabs({ active, onSelect, isMobile }) {
       return h('div', {
         role: 'tablist',
@@ -549,6 +550,7 @@ window.__ModuleLoader__.load({
       ));
     }
 
+// music — 音乐库工作台：目录、详情、时间轴与频谱
     function MusicLibraryWorkbench({ isMobile, mobileTab, setMobileTab, layout, styles, onResizeStart, isDraggingRef }) {
       const [items,setItems]=useState([]);
       const [selectedId,setSelectedId]=useState('');
@@ -599,7 +601,7 @@ window.__ModuleLoader__.load({
           const params=new URLSearchParams({limit:'100'});
           if(nextQuery.trim())params.set('query',nextQuery.trim());
           if(nextLicense!=='all')params.set('license_status',nextLicense);
-          const data=await call(`/api/media-center/editing/music?${params}`);
+          const data=await call(`/api/media-center/music?${params}`);
           const list=data.items||data.music?.items||[];setItems(list);
           if(!keepSelected||!list.some(item=>item.id===selectedId)){setSelectedId(list[0]?.id||'');setProfile(null);setAnalysisId('');}else if(selectedId)await loadProfile(selectedId);
         }catch(e){setError(e?.message||'无法读取音乐库');}
@@ -610,7 +612,7 @@ window.__ModuleLoader__.load({
        const loadFeatures=async(id,aid)=>{
          if(!id||!aid){setFeatures(null);return;}
          try{
-           const response=await fetch(`/api/media-center/editing/music/${encodeURIComponent(id)}/analysis/features?analysis_id=${encodeURIComponent(aid)}`);
+           const response=await fetch(`/api/media-center/music/${encodeURIComponent(id)}/analysis/features?analysis_id=${encodeURIComponent(aid)}`);
            if(!response.ok)throw new Error('特征数据不可用');
            const buffer=await response.arrayBuffer();
            setFeatures({data:new Uint8Array(buffer),columns:Number(response.headers.get('x-feature-columns'))||0,
@@ -621,7 +623,7 @@ window.__ModuleLoader__.load({
         if(!id){setProfile(null);setAnalysis(null);setAnalysisId('');setFeatures(null);return;}
         setError('');
         try{
-          const data=await call(`/api/media-center/editing/music/${encodeURIComponent(id)}/analysis`);
+          const data=await call(`/api/media-center/music/${encodeURIComponent(id)}/analysis`);
           const loadedProfile=extractProfile(data);
           setProfile(loadedProfile);setAnalysis(loadedProfile);setAnalysisId(data.analysis_id||loadedProfile?.analysis_id||'');
           const featureAnalysisId=data.analysis_id||loadedProfile?.analysis_id||'';
@@ -721,7 +723,7 @@ window.__ModuleLoader__.load({
         try{
           for(const [index,sourcePath] of paths.entries()){
             try{
-              const result=await call('/api/media-center/editing/music',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({file_path:sourcePath,title:paths.length===1?musicTitle.trim():'',artist:paths.length===1?artist.trim():'',license_status:'unknown',license_note:licenseNote.trim()})});
+              const result=await call('/api/media-center/music',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({file_path:sourcePath,title:paths.length===1?musicTitle.trim():'',artist:paths.length===1?artist.trim():'',license_status:'unknown',license_note:licenseNote.trim()})});
               imported.push({music:result.music,created:result.created!==false});
             }catch(error){failed.push({path:sourcePath,message:error?.message||'导入失败'});}
             finally{setImportProgress({completed:index+1,total:paths.length});}
@@ -743,7 +745,7 @@ window.__ModuleLoader__.load({
         if(!selectedId||!window.confirm('请确认你有权将这首音乐用于个人分享。此操作只记录你的声明，不代表插件或平台核验版权。继续？'))return;
         setBusy('rights');setError('');
         try{
-          await call(`/api/media-center/editing/music/${encodeURIComponent(selectedId)}/confirm-personal`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({confirmed:true,license_note:licenseNote.trim()})});
+          await call(`/api/media-center/music/${encodeURIComponent(selectedId)}/confirm-personal`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({confirmed:true,license_note:licenseNote.trim()})});
           setNotice('个人用途声明已记录；该声明未经独立核验。');await loadLibrary(query,licenseFilter,true);
         }catch(e){setError(e?.message||'无法记录许可声明');}
         finally{setBusy('');}
@@ -753,7 +755,7 @@ window.__ModuleLoader__.load({
         const duration=Math.min(Number(selected?.duration)||MAX_MUSIC_ANALYSIS_SECONDS,MAX_MUSIC_ANALYSIS_SECONDS);
         setBusy('analyze');setError('');setNotice('');
         try{
-          const result=await call(`/api/media-center/editing/music/${encodeURIComponent(selectedId)}/analyze`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({durationSeconds:duration})});
+          const result=await call(`/api/media-center/music/${encodeURIComponent(selectedId)}/analyze`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({durationSeconds:duration})});
           const analyzedProfile=extractProfile(result);
           const analyzedId=result.analysis_id||analyzedProfile?.analysis_id||'';
           setAnalysisId(analyzedId);setProfile(analyzedProfile);setAnalysis(analyzedProfile);
@@ -767,7 +769,7 @@ window.__ModuleLoader__.load({
       const removeMusic=async()=>{
         if(!selectedId||!window.confirm('仅从音乐库移除这条引用；不会删除或修改磁盘源文件。继续？'))return;
         setBusy('remove');setError('');
-        try{await call(`/api/media-center/editing/music/${encodeURIComponent(selectedId)}`,{method:'DELETE'});setSelectedId('');setProfile(null);setAnalysisId('');await loadLibrary(query,licenseFilter,false);}
+        try{await call(`/api/media-center/music/${encodeURIComponent(selectedId)}`,{method:'DELETE'});setSelectedId('');setProfile(null);setAnalysisId('');await loadLibrary(query,licenseFilter,false);}
         catch(e){setError(e?.message||'移除音乐记录失败');}
         finally{setBusy('');}
       };
@@ -775,7 +777,7 @@ window.__ModuleLoader__.load({
        const sourceCurrent=selected?.source_status==='current';
       const busyLabel=busy==='import'?`正在导入 ${importProgress.completed}/${importProgress.total}`:{browse:'正在浏览',rights:'正在记录声明',analyze:'正在测量',remove:'正在移除'}[busy];
       const clock=value=>{const total=Math.max(0,Math.floor(Number(value)||0));return `${Math.floor(total/60)}:${String(total%60).padStart(2,'0')}`;};
-      const analysisAudio=selected&&sourceCurrent?h('audio',{ref:audioRef,controls:true,preload:'metadata','aria-label':`试听 ${selected.title||selected.file_name}`,src:`/api/media-center/editing/music/${encodeURIComponent(selected.id)}/stream`,onTimeUpdate:e=>setPlayhead(e.currentTarget.currentTime||0),style:{width:'100%'}}):null;
+      const analysisAudio=selected&&sourceCurrent?h('audio',{ref:audioRef,controls:true,preload:'metadata','aria-label':`试听 ${selected.title||selected.file_name}`,src:`/api/media-center/music/${encodeURIComponent(selected.id)}/stream`,onTimeUpdate:e=>setPlayhead(e.currentTarget.currentTime||0),style:{width:'100%'}}):null;
       const cutScoreFloor={slow:0.82,standard:0.66,fast:0.5,extreme:0}[cutMode]||0.66;
       const editingCuts=(()=>{
         const points=(analysis?.cut_candidates||[]).filter(cut=>cut.type==='change');
@@ -1096,6 +1098,7 @@ window.__ModuleLoader__.load({
     }
 
     // --- Project Library (saved edit projects) ---
+// project — 项目库工作台：项目列表、详情与导出入口
     function ProjectLibraryWorkbench({ isMobile, styles, active }) {
       const { inputStyle, buttonPrimaryStyle, buttonSecondaryStyle, modalOverlayStyle, modalCardStyle } = styles;
       const [projects, setProjects] = useState([]);
@@ -1117,7 +1120,7 @@ window.__ModuleLoader__.load({
 
       const loadProjects = async () => {
         try {
-          const res = await fetch('/api/media-center/editing/projects?limit=100');
+          const res = await fetch('/api/media-center/projects?limit=100');
           const data = await res.json();
           if (!data.success) throw new Error(data.error || '无法读取项目库');
           setProjects(data.projects || []);
@@ -1127,7 +1130,7 @@ window.__ModuleLoader__.load({
       };
       const loadDetail = async (id) => {
         try {
-          const res = await fetch(`/api/media-center/editing/projects/${encodeURIComponent(id)}`);
+          const res = await fetch(`/api/media-center/projects/${encodeURIComponent(id)}`);
           const data = await res.json();
           if (!res.ok || !data.success) throw new Error(data.error || '无法读取项目');
           setDetail(data.project);
@@ -1212,7 +1215,7 @@ window.__ModuleLoader__.load({
         if (!detail || !draft) return;
         setBusy(true); setError(''); setNotice('');
         try {
-          const res = await fetch(`/api/media-center/editing/projects/${encodeURIComponent(detail.id)}`, {
+          const res = await fetch(`/api/media-center/projects/${encodeURIComponent(detail.id)}`, {
             method: 'PUT', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ project: draft, expected_revision: detail.revision })
           });
@@ -1233,7 +1236,7 @@ window.__ModuleLoader__.load({
       const removeProject = async () => {
         if (!detail || !window.confirm(`删除项目“${detail.title}”？只删除项目记录，不删除任何媒体文件。`)) return;
         try {
-          const res = await fetch(`/api/media-center/editing/projects/${encodeURIComponent(detail.id)}`, { method: 'DELETE' });
+          const res = await fetch(`/api/media-center/projects/${encodeURIComponent(detail.id)}`, { method: 'DELETE' });
           const data = await res.json();
           if (!res.ok || !data.success) throw new Error(data.error || '删除项目失败');
           setSelectedId(null); setDetail(null); setDraft(null);
@@ -1254,7 +1257,7 @@ window.__ModuleLoader__.load({
         if (!detail) return;
         setBusy(true); setError(''); setExportResult(null);
         try {
-          const res = await fetch(`/api/media-center/editing/projects/${encodeURIComponent(detail.id)}/export`, {
+          const res = await fetch(`/api/media-center/projects/${encodeURIComponent(detail.id)}/export`, {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ format: exportFormat, include_source_audio: includeSourceAudio, destination_dir: destinationDir.trim() || undefined })
           });
@@ -1397,6 +1400,7 @@ window.__ModuleLoader__.load({
     }
 
     // --- Main Workbench View Component with Mobile Responsive Layout ---
+// video — 视频库主工作台：目录树、网格、详情、批处理、设置与导入弹窗
     function MediaCenterWorkbench() {
       // Responsive state (mobile: < 840px)
       const isMobile = useIsMobile(840);
@@ -4868,6 +4872,7 @@ window.__ModuleLoader__.load({
     }
 
     // --- Panel Icon for sidebar.panellist ---
+// register — 插槽注册：把工作台挂到 sidebar.panellist 与 main
     function PanelIcon(props) {
       const size = props?.size || 20;
       const active = !!props?.active;

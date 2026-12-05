@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { identityFromStat, identityMatches, parseIdentity, pathKey, sameIdentity } from '../core/source-identity.js';
 
 const VIDEO_EXTENSIONS=new Set(['.mp4','.mov','.mkv','.avi','.webm','.flv','.m4v','.wmv']);
 const JOB_RETENTION_MS=24*60*60*1000;
@@ -9,20 +10,6 @@ const MAX_JOB_ITEMS=100;
 const MAX_ERRORS=100;
 const TERMINAL=new Set(['completed','completed_with_errors','failed','cancelled']);
 
-function pathKey(value){
-  const normalized=path.normalize(path.resolve(value));
-  return process.platform==='win32'?normalized.toLowerCase():normalized;
-}
-function identityFromStat(stat){
-  return {dev:String(stat.dev),ino:String(stat.ino),size:String(stat.size),mtimeNs:String(stat.mtimeNs),ctimeNs:String(stat.ctimeNs)};
-}
-function sameIdentity(a,b){
-  return !!a&&!!b&&a.dev===b.dev&&a.ino===b.ino&&a.size===b.size&&a.mtimeNs===b.mtimeNs&&a.ctimeNs===b.ctimeNs;
-}
-function parseIdentity(raw){
-  if(!raw)return null;
-  try{const value=JSON.parse(raw);return value&&typeof value==='object'&&!Array.isArray(value)?value:null;}catch{return null;}
-}
 function safeFileName(value){
   try{return path.basename(String(value||'')).slice(0,255)||'unknown';}catch{return 'unknown';}
 }
@@ -222,7 +209,7 @@ export class VideoImportJobManager {
 
   #identityState(record,currentIdentity){
     const saved=parseIdentity(record?.source_identity_json);
-    if(saved)return sameIdentity(saved,currentIdentity)?'same':'changed';
+    if(saved)return identityMatches(saved,currentIdentity,record?.file_path)?'same':'changed';
     return Number(record?.file_size)===Number(currentIdentity?.size)?'unknown':'changed';
   }
 
@@ -303,10 +290,10 @@ export class VideoImportJobManager {
         const existing=await this.#findExisting(candidate.file_path,index);
         if(existing){const state=this.#identityState(existing,candidate.source_identity);release({record:existing});return state==='changed'?{conflict:true,error_code:'SOURCE_CHANGED_SAME_PATH',record:existing}:{duplicate:true,record:existing,warning_code:state==='unknown'?'SOURCE_IDENTITY_UNVERIFIED':null};}
         const before=await fs.promises.stat(candidate.file_path,{bigint:true}).then(identityFromStat).catch(()=>null);
-        if(!before||!sameIdentity(candidate.source_identity,before)){release(null);return {conflict:true,error_code:'SOURCE_CHANGED_DURING_IMPORT'};}
+        if(!before||!identityMatches(candidate.source_identity,before,candidate.file_path)){release(null);return {conflict:true,error_code:'SOURCE_CHANGED_DURING_IMPORT'};}
         const metadata=await this.engine.probeVideo(candidate.file_path);
         const after=await fs.promises.stat(candidate.file_path,{bigint:true}).then(identityFromStat).catch(()=>null);
-        if(!after||!sameIdentity(before,after)){release(null);return {conflict:true,error_code:'SOURCE_CHANGED_DURING_IMPORT'};}
+        if(!after||!identityMatches(before,after,candidate.file_path)){release(null);return {conflict:true,error_code:'SOURCE_CHANGED_DURING_IMPORT'};}
         const inserted=this.db.insertVideoIfAbsent({...metadata,file_path:candidate.file_path,folder_id:candidate.folder_id,status:'imported',storyboard_path:null,storyboard_status:'pending',storyboard_error:null,source_identity_json:JSON.stringify(after)});
         const record=this.db.getVideoImportRecord(inserted.video.id);release({record});
         if(!inserted.created){const state=this.#identityState(record,candidate.source_identity);return state==='changed'?{conflict:true,error_code:'SOURCE_CHANGED_SAME_PATH',record}:{duplicate:true,record,warning_code:state==='unknown'?'SOURCE_IDENTITY_UNVERIFIED':null};}
@@ -337,7 +324,7 @@ export class VideoImportJobManager {
           const existing=this.db.getVideoImportRecord(existingId);
           if(!existing){this.#markCancelled(job,item,'VIDEO_REMOVED_DURING_IMPORT');continue;}
           const currentIdentity=await fs.promises.stat(candidate.file_path,{bigint:true}).then(identityFromStat).catch(()=>null);
-          if(!currentIdentity||!sameIdentity(candidate.source_identity,currentIdentity)){job.duplicates=Math.max(0,job.duplicates-1);this.#markImportFailure(job,item,'SOURCE_CHANGED_SAME_PATH','conflict');continue;}
+          if(!currentIdentity||!identityMatches(candidate.source_identity,currentIdentity,candidate.file_path)){job.duplicates=Math.max(0,job.duplicates-1);this.#markImportFailure(job,item,'SOURCE_CHANGED_SAME_PATH','conflict');continue;}
           const state=this.#identityState(existing,currentIdentity);
           if(state==='changed'){job.duplicates=Math.max(0,job.duplicates-1);this.#markImportFailure(job,item,'SOURCE_CHANGED_SAME_PATH','conflict');continue;}
           item.video_id=existing.id;item.status='duplicate';item.stage='importing';item.warning_code=state==='unknown'?'SOURCE_IDENTITY_UNVERIFIED':null;job.processed++;
