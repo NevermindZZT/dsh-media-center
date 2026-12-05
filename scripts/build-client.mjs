@@ -19,7 +19,7 @@ export function buildClient() {
   if (!parts.length) throw new Error('src/client 下没有任何部件文件');
 
   const body = parts
-    .map(name => fs.readFileSync(path.join(PARTS_DIR, name), 'utf8'))
+    .map(name => fs.readFileSync(path.join(PARTS_DIR, name), 'utf8').replace(/\r\n/g, '\n'))
     .join('');
 
   // 统一收尾：文件以单个换行结束，避免出现空行导致 diff --check 报警。

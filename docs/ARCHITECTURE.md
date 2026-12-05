@@ -94,7 +94,8 @@ Host 端不再按技术分层平铺，而是按**功能模块**组织：每个�
 ```
 ┌──────────────────────────────────────────────────────────────────────────┐
 │ DSH Web GUI (Client)：src/client/*.js  →  scripts/build-client.mjs 拼接   │
-│  00-bootstrap  10-shared-ui  20-music  30-project  40-video  99-register  │
+│  00-bootstrap · 10-shared-ui · 20-music · 30-project · 40-video(壳+逻辑)  │
+│  41-左栏目录 · 42-中栏网格 · 43-右栏详情 · 44-弹层 · 99-register           │
 └───────────────────────────────▲──────────────────────────────────────────┘
                                 │ HTTP REST / 206 分片流
 ┌───────────────────────────────▼──────────────────────────────────────────┐
@@ -490,9 +491,14 @@ CREATE VIRTUAL TABLE IF NOT EXISTS video_shots_fts USING fts5(
 ## 6. Web 工作台 (Client UI) 架构与响应式设计
 
 客户端源码按功能拆分为 `src/client/*.js` 部件（`00-bootstrap`、`10-shared-ui`、`20-music`、
-`30-project`、`40-video`、`99-register`），由 `scripts/build-client.mjs` 零依赖拼接为单文件
-`client.js`。DSH 的 client 是一包一 bundle，运行时无法 `require` 相对源码，因此拼接是
-"可读的源码组织"与"平台约束"之间唯一不需要打包器的折中；`npm run check:client` 保证产物与部件同步。
+`30-project`、`40-video` 工作台壳与数据逻辑、`41-video-left-column` / `42-video-grid` /
+`43-video-detail` / `44-video-modals` 四个渲染子组件、`99-register`），由
+`scripts/build-client.mjs` 零依赖拼接为单文件 `client.js`。
+
+视频工作台的拆分方式是固定的「vm 传参」约定：`MediaCenterWorkbench` 保留全部状态与副作用，
+在 return 前构造一个 `workbenchVm` 对象（只装组件作用域内的 state、setter 与 handler），
+四个子组件以 `function renderX(vm)` 接收并按需解构后返回 JSX。这样渲染代码可以独立成文件，
+又不需要引入 Context、Redux 或任何运行时依赖；`h`、`Icon`、样式常量仍在同一 factory 闭包里直接可见。
 
 ### 6.1 桌面端三栏布局与 Resizable Splitter
 - **左栏（目录树导航）**：

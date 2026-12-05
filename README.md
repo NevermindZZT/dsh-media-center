@@ -51,7 +51,10 @@ src/host/
   api/router.js 只做分发，约 80 行
   tools/register-tools.js 只做注册，约 30 行
 
-src/client/     00-bootstrap / 10-shared-ui / 20-music / 30-project / 40-video / 99-register
+src/client/     00-bootstrap / 10-shared-ui / 20-music / 30-project
+                40-video（工作台壳与数据逻辑）
+                41-video-left-column / 42-video-grid / 43-video-detail / 44-video-modals（渲染子组件）
+                99-register
 scripts/build-client.mjs 零依赖拼接，生成单文件 client.js（npm run build:client）
 ```
 

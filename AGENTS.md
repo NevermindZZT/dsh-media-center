@@ -42,6 +42,7 @@
    - 所有表的建表与列迁移统一走 `src/host/db/schema.js`（并用 `PRAGMA user_version` 记录结构版本）；`database.js` 只负责连接与迁移编排，不再散落 DDL。模块专属表也在 `schema.js` 定义，store 构造时调用对应的 `ensure*Schema(db)`。
    - URL 与工具命名遵循功能命名空间：音乐 `/music`、`media_center_music_*`；项目 `/projects`、`media_center_project_*`。禁止再新增 `/editing/` 前缀（旧路径只作为兼容别名）。
    - 客户端源码放在 `src/client/*.js`，修改后必须执行 `npm run build:client` 重新生成 `client.js`；**禁止直接手改 `client.js`**。发布流水线会执行 `npm run check:client` 校验二者一致。
+   - 视频工作台的渲染已拆成 `41-video-left-column` / `42-video-grid` / `43-video-detail` / `44-video-modals` 四个 `renderX(vm)` 子组件：`MediaCenterWorkbench` 只保留状态与副作用，新增渲染逻辑请放进对应部件，不要继续塞回 `40-video.js`。
    - 新增素材类型（例如图片库）时：新增 `src/host/modules/<name>/` 并登记到 `modules/registry.js`，新增 `src/client/NN-<name>.js` 并重建 bundle，同时更新本文件与 `docs/ARCHITECTURE.md`。
 
 ---

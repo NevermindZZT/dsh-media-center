@@ -2988,6 +2988,8 @@ window.__ModuleLoader__.load({
         setSummaryAnchor(null);
       };
 
+      const workbenchVm = { activeTab, activeVideoMenuId, aiAnalyzingId, aiApiKeyInput, aiBaseUrlInput, aiCatalogWarning, aiConcurrency, aiMode, aiModelInput, aiPromptTemplate, aiProviderInput, aiProviders, aiReasoningInput, aiRetryCount, applyingShotRun, applyingShotRunRef, batchAiScope, batchTargetFolderId, browserData, browserLoading, buttonDangerStyle, buttonGhostStyle, buttonPrimaryStyle, buttonSecondaryStyle, cacheBusy, cacheUsage, clearCompatiblePreview, clearPluginCache, contextMenuItemStyle, contextMenuStyle, currentSelectedFolder, defaultPromptText, editingAudio, editingMeta, editingRef, editingShots, ffmpegInput, ffprobeInput, flatFolderList, folders, handleAiAnalyze, handleBatchAiAnalyze, handleBatchDelete, handleBatchMove, handleCreateFolder, handleDeleteSingleVideo, handleFolderSelect, handleImportSelectedFiles, handleJumpToShot, handleRenameFolder, handleSaveAudio, handleSaveMeta, handleSaveSettings, handleSaveShots, handleScanDirectory, handleScanSelectedFolders, handleShotDeepAnalysis, hasActiveShotAnalysis, hideVideoSummary, importNotice, importTab, inputStyle, isBatchAiAnalyzing, isEditingAudio, isEditingMeta, isEditingShots, isImporting, isMobile, leftColStyle, loadAiCatalog, loadBrowseDir, loadCacheUsage, loadFolders, loadMoreVideos, loadShotAnalysisSettings, loadShotRuns, loadStatus, loadVideoDetail, loadVideos, loadingMoreVideos, midColStyle, modalCardStyle, modalOverlayStyle, newFolderName, newFolderParentId, newTagInput, openBatchAiScope, openInSystemPlayer, openShotRun, parseSortRule, previewInfo, regenerateStoryboard, renamingFolder, renderFolderNode, renderShotAnalysis, rightColStyle, scanDirPath, searchQuery, selectedAnalyzeableCount, selectedBrowserFiles, selectedBrowserFolders, selectedFolderId, selectedVideo, selectedVideoIds, setActiveTab, setActiveVideoMenuId, setAiApiKeyInput, setAiBaseUrlInput, setAiConcurrency, setAiMode, setAiModelInput, setAiPromptTemplate, setAiProviderInput, setAiReasoningInput, setAiRetryCount, setBatchAiScope, setBatchTargetFolderId, setEditingAudio, setEditingMeta, setEditingShots, setFfmpegInput, setFfprobeInput, setImportTab, setIsEditingAudio, setIsEditingMeta, setIsEditingShots, setMobileTab, setNewFolderName, setNewFolderParentId, setNewTagInput, setOpenShotRun, setRenamingFolder, setScanDirPath, setSearchQuery, setSettingsSection, setShotPrompt, setShowBatchAiScopeModal, setShowBatchMoveModal, setShowNewFolderModal, setShowScanModal, setShowSettingsModal, setSingleMoveVideoId, setSortRule, setStatusFilter, settingsSection, shotDefaultPrompt, shotLocksRef, shotPrompt, shotPromptError, shotPromptLoaded, shotRunLoading, showBatchAiScopeModal, showBatchMoveModal, showNewFolderModal, showScanModal, showSettingsModal, showVideoSummary, singleMoveVideoId, sortRule, sortRuleRef, startCompatiblePreview, status, statusFilter, summaryAnchor, summaryVideoId, toggleBrowserFile, toggleBrowserFolder, toggleSelectAll, toggleSelectAllBrowserFiles, toggleSelectAllBrowserFolders, toggleVideoSelect, videoRef, videoTotal, videos };
+
       return h('div', { ref: workbenchRef, style: workbenchStyle },
         renderMediaLibraryHeader({
           active: activeLibrary,
@@ -3076,7 +3078,28 @@ window.__ModuleLoader__.load({
 
         activeLibrary === 'video' && renderLibraryColumnLayout({bodyStyle,isMobile,isDraggingRef,onResizeStart:e=>{isDraggingRef.current=true;document.body.style.userSelect='none';e.preventDefault();},columns:[
           // Left Column: Folders
-          h('div', { style: leftColStyle },
+          renderVideoLeftColumn(workbenchVm),
+
+          // Middle Column: Video Grid with Batch Operations & Audit Tags
+          renderVideoGrid(workbenchVm),
+
+          // Right Column: Detail Workstation
+          renderVideoDetail(workbenchVm),
+          ]}),
+
+
+        // 1. Rename Folder Modal
+          renderVideoModals(workbenchVm),
+
+        )
+      );
+    }
+
+    // --- Panel Icon for sidebar.panellist ---
+// 左栏：分类目录树：从视频工作台拆出的纯渲染子组件，数据经 vm 传入。
+function renderVideoLeftColumn(vm) {
+  const { buttonPrimaryStyle, buttonSecondaryStyle, folders, handleFolderSelect, leftColStyle, loadBrowseDir, renderFolderNode, scanDirPath, selectedFolderId, setNewFolderParentId, setShowNewFolderModal, setShowScanModal } = vm;
+  return h('div', { style: leftColStyle },
             h('div', { style: { padding: '10px', display: 'flex', gap: '6px', flexShrink: 0 } },
               h('button', {
                 style: { ...buttonPrimaryStyle, flex: 1 },
@@ -3116,10 +3139,12 @@ window.__ModuleLoader__.load({
             h('div', { style: { flex: 1, overflowY: 'auto' } },
               folders.map(f => renderFolderNode(f))
             )
-          ),
-
-          // Middle Column: Video Grid with Batch Operations & Audit Tags
-          h('div', { style: midColStyle },
+          );
+}
+// 中栏：素材网格与筛选批处理：从视频工作台拆出的纯渲染子组件，数据经 vm 传入。
+function renderVideoGrid(vm) {
+  const { activeVideoMenuId, aiAnalyzingId, buttonDangerStyle, buttonGhostStyle, buttonPrimaryStyle, buttonSecondaryStyle, clearCompatiblePreview, contextMenuItemStyle, contextMenuStyle, handleAiAnalyze, handleBatchDelete, handleDeleteSingleVideo, hideVideoSummary, inputStyle, isBatchAiAnalyzing, isMobile, loadMoreVideos, loadVideoDetail, loadVideos, loadingMoreVideos, midColStyle, openBatchAiScope, openInSystemPlayer, parseSortRule, regenerateStoryboard, searchQuery, selectedFolderId, selectedVideo, selectedVideoIds, setActiveVideoMenuId, setBatchTargetFolderId, setSearchQuery, setShowBatchMoveModal, setSingleMoveVideoId, setSortRule, setStatusFilter, showVideoSummary, sortRule, sortRuleRef, status, statusFilter, summaryAnchor, summaryVideoId, toggleSelectAll, toggleVideoSelect, videoTotal, videos } = vm;
+  return h('div', { style: midColStyle },
             // Filter Bar
             h('div', {
               style: {
@@ -3533,10 +3558,12 @@ window.__ModuleLoader__.load({
                 h('button', { type: 'button', style: buttonSecondaryStyle, disabled: loadingMoreVideos, onClick: loadMoreVideos },
                   loadingMoreVideos ? '正在加载…' : `加载更多（已加载 ${videos.length} / ${videoTotal}）`))
             )
-          ),
-
-          // Right Column: Detail Workstation
-          h('div', { style: rightColStyle },
+          );
+}
+// 右栏：素材详情工作台：从视频工作台拆出的纯渲染子组件，数据经 vm 传入。
+function renderVideoDetail(vm) {
+  const { activeTab, activeVideoMenuId, aiAnalyzingId, applyingShotRun, applyingShotRunRef, buttonDangerStyle, buttonPrimaryStyle, buttonSecondaryStyle, contextMenuItemStyle, contextMenuStyle, editingAudio, editingMeta, editingRef, editingShots, flatFolderList, handleAiAnalyze, handleDeleteSingleVideo, handleJumpToShot, handleSaveAudio, handleSaveMeta, handleSaveShots, handleShotDeepAnalysis, hasActiveShotAnalysis, inputStyle, isEditingAudio, isEditingMeta, isEditingShots, isMobile, loadShotRuns, loadVideoDetail, newTagInput, openInSystemPlayer, openShotRun, previewInfo, renderShotAnalysis, rightColStyle, selectedVideo, setActiveTab, setActiveVideoMenuId, setBatchTargetFolderId, setEditingAudio, setEditingMeta, setEditingShots, setIsEditingAudio, setIsEditingMeta, setIsEditingShots, setMobileTab, setNewTagInput, setOpenShotRun, setShowBatchMoveModal, setSingleMoveVideoId, shotLocksRef, shotRunLoading, startCompatiblePreview, status, videoRef } = vm;
+  return h('div', { style: rightColStyle },
             selectedVideo
               ? h('div', { style: { display: 'flex', flexDirection: 'column', height: '100%' } },
                   // Mobile Header with Return Button
@@ -4339,12 +4366,12 @@ window.__ModuleLoader__.load({
                     fontSize: '13px'
                   }
                 }, '请在素材列表中选择一个视频')
-          )
-          ]}),
-
-
-        // 1. Rename Folder Modal
-        renamingFolder && h('div', { style: modalOverlayStyle },
+          );
+}
+// 弹层：重命名、批量移动、导入、设置与新建分类：从视频工作台拆出的纯渲染子组件，数据经 vm 传入。
+function renderVideoModals(vm) {
+  const { aiApiKeyInput, aiBaseUrlInput, aiCatalogWarning, aiConcurrency, aiMode, aiModelInput, aiPromptTemplate, aiProviderInput, aiProviders, aiReasoningInput, aiRetryCount, batchAiScope, batchTargetFolderId, browserData, browserLoading, buttonPrimaryStyle, buttonSecondaryStyle, cacheBusy, cacheUsage, clearPluginCache, currentSelectedFolder, defaultPromptText, ffmpegInput, ffprobeInput, flatFolderList, folders, handleBatchAiAnalyze, handleBatchMove, handleCreateFolder, handleImportSelectedFiles, handleRenameFolder, handleSaveSettings, handleScanDirectory, handleScanSelectedFolders, importNotice, importTab, inputStyle, isBatchAiAnalyzing, isImporting, isMobile, loadAiCatalog, loadBrowseDir, loadCacheUsage, loadFolders, loadShotAnalysisSettings, loadStatus, loadVideos, modalCardStyle, modalOverlayStyle, newFolderName, newFolderParentId, renamingFolder, scanDirPath, searchQuery, selectedAnalyzeableCount, selectedBrowserFiles, selectedBrowserFolders, selectedFolderId, selectedVideoIds, setAiApiKeyInput, setAiBaseUrlInput, setAiConcurrency, setAiMode, setAiModelInput, setAiPromptTemplate, setAiProviderInput, setAiReasoningInput, setAiRetryCount, setBatchAiScope, setBatchTargetFolderId, setFfmpegInput, setFfprobeInput, setImportTab, setNewFolderName, setNewFolderParentId, setRenamingFolder, setScanDirPath, setSettingsSection, setShotPrompt, setShowBatchAiScopeModal, setShowBatchMoveModal, setShowNewFolderModal, setShowScanModal, setShowSettingsModal, setSingleMoveVideoId, settingsSection, shotDefaultPrompt, shotPrompt, shotPromptError, shotPromptLoaded, showBatchAiScopeModal, showBatchMoveModal, showNewFolderModal, showScanModal, showSettingsModal, singleMoveVideoId, status, statusFilter, toggleBrowserFile, toggleBrowserFolder, toggleSelectAllBrowserFiles, toggleSelectAllBrowserFolders } = vm;
+  return h(React.Fragment, null, renamingFolder && h('div', { style: modalOverlayStyle },
           h('div', { style: { ...modalCardStyle, width: isMobile ? '92vw' : '400px' } },
             h('div', { style: { display: 'flex', alignItems: 'center', gap: '8px' } },
               Icon.edit({ size: 18, color: '#3b82f6' }),
@@ -4893,13 +4920,8 @@ window.__ModuleLoader__.load({
               }, Icon.plus({ size: 13 }), '创建')
             )
           )
-        ),
-
-        )
-      );
-    }
-
-    // --- Panel Icon for sidebar.panellist ---
+        ));
+}
 // register — 插槽注册：把工作台挂到 sidebar.panellist 与 main
     function PanelIcon(props) {
       const size = props?.size || 20;
