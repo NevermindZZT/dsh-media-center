@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { MAX_MUSIC_ANALYSIS_SECONDS } from './music-analysis-v2.js';
+import { ensureMusicAnalysisSchema } from '../db/schema.js';
 
 const MUSIC_ID = /^mus_[0-9a-f]{32}$/;
 const ANALYSIS_ID = /^ma_[0-9a-f]{32}$/;
@@ -184,32 +185,7 @@ export class MusicAnalysisStore {
   }
 
   tableSql() {
-    this.db.exec(`CREATE TABLE IF NOT EXISTS music_analysis_v2 (
-      analysis_id TEXT PRIMARY KEY,
-      music_id TEXT NOT NULL,
-      source_identity_json TEXT NOT NULL,
-      analysis_version TEXT NOT NULL,
-      method TEXT NOT NULL,
-      window_start_seconds REAL NOT NULL,
-      window_duration_seconds REAL NOT NULL,
-      status TEXT NOT NULL CHECK(status IN ('ok','low_confidence','silence','no_audio','error')),
-      bpm REAL,
-      bpm_confidence REAL,
-      tempo_candidates_json TEXT NOT NULL,
-      meter_json TEXT NOT NULL,
-      beat_times_json TEXT NOT NULL,
-      beat_strengths_json TEXT NOT NULL,
-      quarter_times_json TEXT NOT NULL,
-      quarter_strengths_json TEXT NOT NULL,
-      downbeats_json TEXT NOT NULL,
-      sections_json TEXT NOT NULL,
-      cut_candidates_json TEXT NOT NULL,
-      feature_meta_json TEXT,
-      feature_file TEXT,
-      created_at TEXT NOT NULL
-    );
-    CREATE INDEX IF NOT EXISTS idx_music_analysis_v2_latest ON music_analysis_v2(music_id, created_at DESC);
-    CREATE INDEX IF NOT EXISTS idx_music_analysis_v2_identity ON music_analysis_v2(music_id, source_identity_json, created_at DESC);`);
+    ensureMusicAnalysisSchema(this.db);
   }
 
   save(musicId, sourceIdentity, analysis) {

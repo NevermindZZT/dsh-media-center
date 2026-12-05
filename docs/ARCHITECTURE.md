@@ -161,8 +161,10 @@ export function createMusicModule(ctx) {
 ### 3.3 存储层
 
 `database.js` 只负责连接、目录准备与迁移编排，建表与列迁移全部收敛到 `db/schema.js`，
-并用 `PRAGMA user_version` 记录结构版本。音乐、项目等模块的专属表由各自 store 以
-`CREATE TABLE IF NOT EXISTS` 幂等创建，保证单独构造 store 的测试依然自洽。
+并用 `PRAGMA user_version` 记录结构版本。基础表（设置、目录、视频、分镜、音频、检索索引）
+与模块专属表（音乐目录、音乐分析档案、剪辑项目）都在 `schema.js` 中以幂等函数创建；
+模块 store 构造时调用对应的 `ensure*Schema(db)`，因此单独构造 store 的测试依然自洽。
+当前结构版本为 2。
 
 ### 3.4 客户端源码与 bundle
 
@@ -198,10 +200,11 @@ DSH 的 client 是"一个包一个 bundle"，运行时无法 `require` 相对源
 ### 4.2 数据库 Schema 深度设计
 
 数据库启用 `PRAGMA foreign_keys = ON;` 保障级联关系一致性。
-基础表与列迁移统一由 `src/host/db/schema.js` 的 `applySchema(db)` 创建，函数幂等，并用
-`PRAGMA user_version` 记录结构版本；`database.js` 只负责连接与迁移编排。
-音乐目录、音乐分析档案、剪辑项目这类模块专属表由各自 store 幂等建表，
-既保证单独构造 store 的测试自洽，也把"哪些表属于哪个功能"表达清楚。
+所有表的建表与列迁移统一由 `src/host/db/schema.js` 的 `applySchema(db)` 创建，函数幂等，并用
+`PRAGMA user_version` 记录结构版本（当前为 2）；`database.js` 只负责连接与迁移编排。
+音乐目录、音乐分析档案、剪辑项目这类模块专属表同样在 `schema.js` 中定义，模块 store 构造时
+调用 `ensureMusicCatalogSchema` / `ensureMusicAnalysisSchema` / `ensureProjectSchema`，
+既保证单独构造 store 的测试自洽，也把"哪些表属于哪个功能"集中在一处。
 
 #### 1. 目录表 (`folders`)
 支持任意深度的多级树状结构，通过自引用 `parent_id` 组织：

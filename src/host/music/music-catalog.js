@@ -8,6 +8,7 @@ import {
   parseIdentity,
   sameIdentity as identitiesMatch
 } from '../core/source-identity.js';
+import { ensureMusicCatalogSchema } from '../db/schema.js';
 
 const AUDIO_EXTENSIONS = new Set(['.mp3', '.wav', '.flac', '.m4a', '.aac', '.ogg', '.opus', '.aiff', '.aif', '.wma']);
 const LICENSE_STATES = new Set(['unknown', 'personal_confirmed']);
@@ -67,32 +68,7 @@ export class MusicCatalog {
     if (probeAudio !== undefined && typeof probeAudio !== 'function') throw new Error('probeAudio must be a function');
     this.db = videoDb.db;
     this.probeAudio = probeAudio;
-    this.db.exec(`CREATE TABLE IF NOT EXISTS local_music_catalog (
-      id TEXT PRIMARY KEY,
-      file_path TEXT NOT NULL UNIQUE,
-      file_name TEXT NOT NULL,
-      file_size INTEGER NOT NULL,
-      title TEXT NOT NULL,
-      artist TEXT NOT NULL DEFAULT '',
-      duration REAL,
-      codec TEXT NOT NULL DEFAULT '',
-      sample_rate INTEGER,
-      channels INTEGER,
-      metadata_source TEXT NOT NULL CHECK(metadata_source IN ('filename','ffprobe','user')),
-      metadata_detail TEXT NOT NULL DEFAULT '{}',
-      source_name TEXT NOT NULL DEFAULT '',
-      source_url TEXT NOT NULL DEFAULT '',
-      license_status TEXT NOT NULL CHECK(license_status IN ('unknown','personal_confirmed')),
-      license_note TEXT NOT NULL DEFAULT '',
-      license_confirmed_at TEXT,
-      source_identity_json TEXT,
-      license_identity_json TEXT,
-      created_at TEXT NOT NULL
-    );
-    CREATE INDEX IF NOT EXISTS idx_local_music_created ON local_music_catalog(created_at DESC,id DESC);`);
-    const columns = new Set(this.db.prepare('PRAGMA table_info(local_music_catalog)').all().map(row => row.name));
-    if (!columns.has('source_identity_json')) this.db.exec('ALTER TABLE local_music_catalog ADD COLUMN source_identity_json TEXT');
-    if (!columns.has('license_identity_json')) this.db.exec('ALTER TABLE local_music_catalog ADD COLUMN license_identity_json TEXT');
+    ensureMusicCatalogSchema(this.db);
   }
 
   /** Insert one local file reference. A canonical-path duplicate is never overwritten.

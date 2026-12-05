@@ -1,15 +1,13 @@
 import crypto from 'node:crypto';
 import { validateEditProject } from './edit-project.js';
+import { ensureProjectSchema } from '../db/schema.js';
 
 /** Plugin-owned editable project versions. Does not open or change source files. */
 export class EditProjectStore {
   constructor(videoDb) {
     if (!videoDb?.db) throw new Error('Database unavailable');
     this.db = videoDb.db;
-    this.db.exec(`CREATE TABLE IF NOT EXISTS editing_projects (
-      id TEXT PRIMARY KEY, revision INTEGER NOT NULL, title TEXT NOT NULL,
-      project_json TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
-    )`);
+    ensureProjectSchema(this.db);
   }
   get(id) {
     const row = this.db.prepare('SELECT * FROM editing_projects WHERE id = ?').get(id);

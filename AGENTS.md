@@ -39,7 +39,7 @@
 4. **功能模块化与边界（核心结构约束）**：
    - Host 端按功能模块组织：`src/host/modules/{system,video,shot,music,project}/`，每个模块导出 `{ id, router, tools, describeError? }`。`api/router.js` 与 `tools/register-tools.js` 只做聚合，**禁止再往聚合层塞具体路由或工具定义**。
    - 跨功能共用的能力必须落在 `src/host/core/`（素材指纹 `source-identity`、HTTP、流式响应、用户可见文案白名单）。**严禁在单个模块里另写一份等价实现**——视频与音乐曾各写一套指纹规则，导致 NAS 重挂载的修复只落到一侧。
-   - 基础表的建表与列迁移统一走 `src/host/db/schema.js`（并用 `PRAGMA user_version` 记录结构版本）；`database.js` 只负责连接与迁移编排，不再散落 DDL。音乐、项目等模块专属表由各自 store 幂等建表。
+   - 所有表的建表与列迁移统一走 `src/host/db/schema.js`（并用 `PRAGMA user_version` 记录结构版本）；`database.js` 只负责连接与迁移编排，不再散落 DDL。模块专属表也在 `schema.js` 定义，store 构造时调用对应的 `ensure*Schema(db)`。
    - URL 与工具命名遵循功能命名空间：音乐 `/music`、`media_center_music_*`；项目 `/projects`、`media_center_project_*`。禁止再新增 `/editing/` 前缀（旧路径只作为兼容别名）。
    - 客户端源码放在 `src/client/*.js`，修改后必须执行 `npm run build:client` 重新生成 `client.js`；**禁止直接手改 `client.js`**。发布流水线会执行 `npm run check:client` 校验二者一致。
    - 新增素材类型（例如图片库）时：新增 `src/host/modules/<name>/` 并登记到 `modules/registry.js`，新增 `src/client/NN-<name>.js` 并重建 bundle，同时更新本文件与 `docs/ARCHITECTURE.md`。

@@ -5,7 +5,7 @@
  * 并通过 PRAGMA user_version 记录结构版本，避免继续在业务类里散落 ALTER TABLE。
  * 函数可重复执行：每次启动都会补建缺失表与缺失列。
  */
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 
 export function applySchema(db) {
     db.exec('PRAGMA foreign_keys = ON;');
@@ -158,5 +158,29 @@ export function applySchema(db) {
       // In case FTS5 is not available in some environment
       console.warn('[VideoDatabase] FTS5 setup warning:', e.message);
     }
+  ensureMusicCatalogSchema(db);
+  ensureMusicAnalysisSchema(db);
+  ensureProjectSchema(db);
+
   db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`);
+}
+
+
+/** 音乐目录：本地引用、授权声明与指纹。
+ */
+export function ensureMusicCatalogSchema(db) {
+  db.exec(`CREATE TABLE IF NOT EXISTS local_music_catalog (       id TEXT PRIMARY KEY,       file_path TEXT NOT NULL UNIQUE,       file_name TEXT NOT NULL,       file_size INTEGER NOT NULL,       title TEXT NOT NULL,       artist TEXT NOT NULL DEFAULT '',       duration REAL,       codec TEXT NOT NULL DEFAULT '',       sample_rate INTEGER,       channels INTEGER,       metadata_source TEXT NOT NULL CHECK(metadata_source IN ('filename','ffprobe','user')),       metadata_detail TEXT NOT NULL DEFAULT '{}',       source_name TEXT NOT NULL DEFAULT '',       source_url TEXT NOT NULL DEFAULT '',       license_status TEXT NOT NULL CHECK(license_status IN ('unknown','personal_confirmed')),       license_note TEXT NOT NULL DEFAULT '',       license_confirmed_at TEXT,       source_identity_json TEXT,       license_identity_json TEXT,       created_at TEXT NOT NULL     );     CREATE INDEX IF NOT EXISTS idx_local_music_created ON local_music_catalog(created_at DESC,id DESC);`);
+  const columns = new Set(db.prepare('PRAGMA table_info(local_music_catalog)').all().map(row => row.name));
+  if (!columns.has('source_identity_json')) db.exec('ALTER TABLE local_music_catalog ADD COLUMN source_identity_json TEXT');
+  if (!columns.has('license_identity_json')) db.exec('ALTER TABLE local_music_catalog ADD COLUMN license_identity_json TEXT');
+}
+
+/** 版本化音乐分析档案（DSP 结果 + 频谱特征文件引用）。 */
+export function ensureMusicAnalysisSchema(db) {
+  db.exec(`CREATE TABLE IF NOT EXISTS music_analysis_v2 (       analysis_id TEXT PRIMARY KEY,       music_id TEXT NOT NULL,       source_identity_json TEXT NOT NULL,       analysis_version TEXT NOT NULL,       method TEXT NOT NULL,       window_start_seconds REAL NOT NULL,       window_duration_seconds REAL NOT NULL,       status TEXT NOT NULL CHECK(status IN ('ok','low_confidence','silence','no_audio','error')),       bpm REAL,       bpm_confidence REAL,       tempo_candidates_json TEXT NOT NULL,       meter_json TEXT NOT NULL,       beat_times_json TEXT NOT NULL,       beat_strengths_json TEXT NOT NULL,       quarter_times_json TEXT NOT NULL,       quarter_strengths_json TEXT NOT NULL,       downbeats_json TEXT NOT NULL,       sections_json TEXT NOT NULL,       cut_candidates_json TEXT NOT NULL,       feature_meta_json TEXT,       feature_file TEXT,       created_at TEXT NOT NULL     );     CREATE INDEX IF NOT EXISTS idx_music_analysis_v2_latest ON music_analysis_v2(music_id, created_at DESC);     CREATE INDEX IF NOT EXISTS idx_music_analysis_v2_identity ON music_analysis_v2(music_id, source_identity_json, created_at DESC);`);
+}
+
+/** 剪辑项目（Agent 编排结果，按 revision 乐观锁）。 */
+export function ensureProjectSchema(db) {
+  db.exec(`CREATE TABLE IF NOT EXISTS editing_projects (       id TEXT PRIMARY KEY, revision INTEGER NOT NULL, title TEXT NOT NULL,       project_json TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL     )`);
 }
