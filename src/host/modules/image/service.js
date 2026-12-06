@@ -102,12 +102,13 @@ export class ImageService {
 
   async importDirectory({ directoryPath, parentFolderId = null, onProgress = null }) {
     if (typeof directoryPath !== 'string' || !path.isAbsolute(directoryPath)) throw new Error('directory_path must be an absolute path');
+    if (parentFolderId && !this.db.imageFolders.get(parentFolderId)) throw new Error('父分类不属于图片库');
     const realRoot = await fsp.realpath(directoryPath).catch(() => { throw new Error('目录不可用'); });
     const rootStat = await fsp.stat(realRoot);
     if (!rootStat.isDirectory()) throw new Error('directory_path must be a directory');
 
     const rootName = path.basename(realRoot);
-    const rootFolder = this.db.ensureFolder(rootName, realRoot, parentFolderId || null);
+    const rootFolder = this.db.imageFolders.ensureFolder(rootName, realRoot, parentFolderId || null);
     const files = [];
 
     const walk = async (dir) => {
@@ -139,7 +140,7 @@ export class ImageService {
         if (this.store.getByPath(realPath)) { duplicated++; continue; }
 
         const folder = file.relativeDir
-          ? this.db.ensureFolder(file.relativeDir.split(path.sep).join('/'), path.dirname(realPath), rootFolder.id)
+          ? this.db.imageFolders.ensureFolder(file.relativeDir.split(path.sep).join('/'), path.dirname(realPath), rootFolder.id)
           : rootFolder;
 
         const stat = await fsp.stat(realPath, { bigint: true });
@@ -306,7 +307,7 @@ export class ImageService {
           || Date.parse(a.captured_at) - Date.parse(b.captured_at)
           || a.file_name.localeCompare(b.file_name));
     } else {
-      const folderIds = folderId ? this.db.getAllDescendantFolderIds(folderId) : null;
+      const folderIds = folderId ? this.db.imageFolders.getAllDescendantFolderIds(folderId) : null;
       this.store.removeAutoStacks(folderIds);
       rows = this.store.listAutoStackCandidates({ folderIds });
     }
@@ -342,7 +343,7 @@ export class ImageService {
   }
 
   list({ folderId = null, query = '', rating = '', limit = 60, offset = 0, sortBy = 'captured_at', sortDir = 'desc' } = {}) {
-    const folderIds = folderId ? this.db.getAllDescendantFolderIds(folderId) : null;
+    const folderIds = folderId ? this.db.imageFolders.getAllDescendantFolderIds(folderId) : null;
     const { rows, total } = this.store.query({
       folderIds, query, rating, sortBy, sortDir,
       limit: Math.min(MAX_CARD_SCAN, Math.max(limit * 6, 200)),
@@ -452,7 +453,7 @@ export class ImageService {
     const roots = [];
     let current = folderId;
     for (let depth = 0; depth < 32 && current; depth++) {
-      const folder = this.db.db.prepare('SELECT id, parent_id, source_dir_path FROM folders WHERE id = ?').get(current);
+      const folder = this.db.db.prepare("SELECT id, parent_id, source_dir_path FROM folders WHERE id = ? AND library = 'image'").get(current);
       if (!folder) break;
       if (folder.source_dir_path) roots.push(folder.source_dir_path);
       current = folder.parent_id;

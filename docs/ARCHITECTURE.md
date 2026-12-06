@@ -189,20 +189,26 @@ DSH 的 client 是"一个包一个 bundle"，运行时无法 `require` 相对源
 ```text
 <WorkspaceRoot>/
 ├── .dsh-media-center/           # 插件私有持久化目录 (已自动加入 .gitignore)
-│   ├── video_manager.db           # SQLite 核心数据库文件 (node:sqlite)
+│   ├── media_center.db            # SQLite 核心数据库文件 (node:sqlite)
+│   ├── backups/                   # 每日一份的数据库快照（保留最近 7 份）
 │   └── cache/                     # 二进制衍生文件缓存池
 │       ├── storyboards/           # 4x4 故事板雪碧图 ({video_id}_storyboard.jpg)
 │       ├── keyframes/             # 分镜代表性关键帧图片 ({video_id}_shot_{idx}.jpg)
+│       ├── images/                # 图片缩略图与预览图
 │       └── exports/               # 导出的剪辑工程目录及文件
 │           ├── 项目名_时间戳.fcpxml
 │           └── 项目名_时间戳.xml
 ```
 
+`backups/` 由 `src/host/db/backup.js` 在启动时用 `VACUUM INTO` 生成一致性副本，
+间隔不足 20 小时则跳过，只保留最近 7 份。删除分类、改错归属这类事故无法从源文件恢复，
+快照是最后一道兜底；备份失败只打日志，不阻塞启动。
+
 ### 4.2 数据库 Schema 深度设计
 
 数据库启用 `PRAGMA foreign_keys = ON;` 保障级联关系一致性。
 所有表的建表与列迁移统一由 `src/host/db/schema.js` 的 `applySchema(db)` 创建，函数幂等，并用
-`PRAGMA user_version` 记录结构版本（当前为 4）；`database.js` 只负责连接与迁移编排。
+`PRAGMA user_version` 记录结构版本（当前为 5）；`database.js` 只负责连接与迁移编排。
 音乐目录、音乐分析档案、剪辑项目这类模块专属表同样在 `schema.js` 中定义，模块 store 构造时
 调用 `ensureMusicCatalogSchema` / `ensureMusicAnalysisSchema` / `ensureProjectSchema`，
 既保证单独构造 store 的测试自洽，也把"哪些表属于哪个功能"集中在一处。
@@ -211,7 +217,7 @@ DSH 的 client 是"一个包一个 bundle"，运行时无法 `require` 相对源
 支持任意深度的多级树状结构，通过自引用 `parent_id` 组织：
 ```sql
 CREATE TABLE IF NOT EXISTS folders (
-  id TEXT PRIMARY KEY,               -- 目录 UUID (如 fld_xxx)
+  id TEXT PRIMARY KEY,               -- 目录 UUID (如 folder_xxx)
   parent_id TEXT,                    -- 父目录 ID (根目录为 NULL)
   name TEXT NOT NULL,                -- 目录显示名称 (如 "扎尕那")
   relative_path TEXT NOT NULL,       -- 层级全路径 (如 "甘南环线旅游/扎尕那")
@@ -219,9 +225,17 @@ CREATE TABLE IF NOT EXISTS folders (
   level INTEGER NOT NULL DEFAULT 1,  -- 深度级别 (1=顶级项目, 2=子场景...)
   sort_order INTEGER DEFAULT 0,      -- 排序权重
   created_at TEXT DEFAULT (datetime('now', 'localtime')),
+  library TEXT NOT NULL DEFAULT 'video', -- 所属素材库: video(视频/分镜) | image(图片)
   FOREIGN KEY(parent_id) REFERENCES folders(id) ON DELETE CASCADE
 );
 ```
+
+> **目录树按素材库隔离（v5 修复）**：视频库与图片库共表但严格分库。
+> `db.folders` 只读写 `library='video'`，`db.imageFolders` 只读写 `library='image'`；
+> 跨库的读取一律返回 `null`，跨库的新建 / 重命名 / 删除一律抛错。
+> 历史上两者共用同一命名空间，在图片库删除一个“多出来的空目录”会把视频库的目录一起删掉，
+> 并把 `videos.folder_id` 置空；`ensureFolderLibrarySchema` 会在启动时把被图片引用的目录
+> （及其祖先）标记为 `image`，含视频的子树保持 `video` 不动。
 
 #### 2. 视频主表 (`videos`)
 记录物理源文件元数据、提取的音视频编码参数、以及完整的 AI 分析开销审计信息：
@@ -615,6 +629,8 @@ Host 端在 `/api/media-center` 前缀下注册以下 HTTP 接口。路径按功
 
 | 方法 | 路由路径 | 功能说明 |
 |---|---|---|
+| `GET/POST` | `/image-folders` | 读取图片库自己的目录树（`library='image'`）或新建分类；与视频库 `/folders` 完全独立 |
+| `PUT/DELETE` | `/image-folders/:id` | 重命名 / 删除图片分类；跨库 id 一律拒绝 |
 | `GET` | `/images` | 以卡片为单位列出图片（堆叠 / RAW+JPEG 组各算一张），支持分类、标记与文件名筛选 |
 | `POST` | `/images/import` | 导入目录并镜像子目录；同一按快门的 RAW+JPEG 归为一张，按 1 秒阈值自动堆叠连拍 |
 | `POST` | `/images/stacks/recompute` | 按选中照片（`image_ids`）或整个分类重新识别连拍；手动堆叠不受影响 |
@@ -686,7 +702,8 @@ Host 端在 `/api/media-center` 前缀下注册以下 HTTP 接口。路径按功
 4. **素材人脸与语音说话人聚类 (Face & Speaker Clustering)**：
    利用轻量离线模型对视频中的人物面孔和说话人声音进行无监督聚类，实现按人物角色过滤镜头素材。
 5. **图片素材库（已落地 P1）**：
-   `modules/image/` 自带路由、工具与存储，复用 `folders` 目录树（`getFolderTree` 增加按类型计数）。
+   `modules/image/` 自带路由、工具与存储。目录树与视频库共表但按 `library` 列严格隔离，
+   界面走 `/image-folders`，`db.imageFolders` 只读写图片库那一侧，删除图片分类不会影响视频库。
    图片使用独立 `images` / `image_stacks` 表；RAW 不解码，只抽取容器内嵌 JPEG 生成预览；
    HEIC 预览取决于 ffmpeg 是否带 libheif，缺失时降级为提示。AI 选片只写建议标记，
    源文件删除必须由用户二次确认并在删除前重校验指纹与目录归属。

@@ -6,7 +6,7 @@ import { streamImageFile } from '../../core/stream.js';
  * 删除是唯一会写源文件的动作：必须显式传 confirm_text 且等于删除张数。
  */
 export function createImageRouter(ctx) {
-  const { imageService, imageAi } = ctx;
+  const { imageService, imageAi, db } = ctx;
   const integer = (value, fallback, max) => {
     if (value == null || value === '') return fallback;
     if (!/^\d+$/.test(String(value))) throw new Error('invalid pagination');
@@ -16,8 +16,31 @@ export function createImageRouter(ctx) {
   };
 
   return async function match({ req, res, parsedUrl, pathname, method }) {
-    if (!pathname.startsWith('/api/media-center/images') && !pathname.startsWith('/api/media-center/image-stacks')) return false;
+    if (!pathname.startsWith('/api/media-center/images') && !pathname.startsWith('/api/media-center/image-stacks')
+      && !pathname.startsWith('/api/media-center/image-folders')) return false;
     if (!imageService) return jsonResponse(res, { success: false, error: '图片库不可用' }, 503);
+
+    // 图片库目录树与视频库目录树完全独立：读写都走 imageFolders（library='image'）。
+    if (pathname === '/api/media-center/image-folders' && method === 'GET') {
+      return jsonResponse(res, { success: true, folders: db.imageFolders.getFolderTree() });
+    }
+    if (pathname === '/api/media-center/image-folders' && method === 'POST') {
+      const body = await parseJsonBody(req);
+      if (!body.name) return jsonResponse(res, { success: false, error: '分类名称不能为空' }, 400);
+      return jsonResponse(res, { success: true, folder: db.imageFolders.createFolder(body.name, body.parent_id || null) });
+    }
+    const imageFolderMatch = pathname.match(/^\/api\/media-center\/image-folders\/(folder_[0-9a-f]{12})$/);
+    if (imageFolderMatch && method === 'PUT') {
+      const body = await parseJsonBody(req);
+      if (!body.name) return jsonResponse(res, { success: false, error: '分类名称不能为空' }, 400);
+      const folder = db.imageFolders.renameFolder(imageFolderMatch[1], body.name);
+      if (!folder) return jsonResponse(res, { success: false, error: '分类不存在或不属于图片库' }, 404);
+      return jsonResponse(res, { success: true, folder });
+    }
+    if (imageFolderMatch && method === 'DELETE') {
+      db.imageFolders.deleteFolder(imageFolderMatch[1]);
+      return jsonResponse(res, { success: true });
+    }
 
     if (pathname === '/api/media-center/images' && method === 'GET') {
       const folderId = parsedUrl.searchParams.get('folder_id') || null;

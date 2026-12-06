@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
 import { applySchema } from './schema.js';
+import { backupIfDue } from './backup.js';
 import { FolderRepository } from './repositories/folder-repository.js';
 import { SettingsRepository } from './repositories/settings-repository.js';
 import { VideoRepository } from './repositories/video-repository.js';
@@ -19,13 +20,16 @@ export class VideoDatabase {
 
     this.customDbPath = options.databasePath || null;
     this.dbPath = this.customDbPath || path.join(this.dbDir, 'media_center.db');
+    this.backupsDir = path.join(this.dbDir, 'backups');
+    this.enableBackups = options.backups !== false;
 
     this.migrateLegacyData();
     this.ensureDirs();
     this.initDb();
 
     this.settings = new SettingsRepository(this.db);
-    this.folders = new FolderRepository(this.db);
+    this.folders = new FolderRepository(this.db, { library: 'video' });
+    this.imageFolders = new FolderRepository(this.db, { library: 'image' });
     this.videos = new VideoRepository(this.db, { folders: this.folders });
   }
 
@@ -92,6 +96,9 @@ export class VideoDatabase {
   initDb() {
     this.db = new DatabaseSync(this.dbPath);
     applySchema(this.db);
+    if (this.enableBackups) {
+      this.lastBackupPath = backupIfDue({ db: this.db, dbPath: this.dbPath, backupsDir: this.backupsDir });
+    }
   }
 
 

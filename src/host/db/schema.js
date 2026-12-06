@@ -5,7 +5,7 @@
  * 并通过 PRAGMA user_version 记录结构版本，避免继续在业务类里散落 ALTER TABLE。
  * 函数可重复执行：每次启动都会补建缺失表与缺失列。
  */
-export const SCHEMA_VERSION = 4;
+export const SCHEMA_VERSION = 5;
 
 export function applySchema(db) {
     db.exec('PRAGMA foreign_keys = ON;');
@@ -162,8 +162,64 @@ export function applySchema(db) {
   ensureMusicAnalysisSchema(db);
   ensureProjectSchema(db);
   ensureImageSchema(db);
+  ensureFolderLibrarySchema(db);
 
   db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`);
+}
+
+/**
+ * 分类目录的所属素材库。
+ *
+ * 视频库与图片库的目录树必须彼此独立：历史上图片库直接复用 folders 表，
+ * 在图片库删一个“空目录”会连视频库的目录一起删掉（videos.folder_id 被置空）。
+ * 现在每个目录行都带 library 标记，两个仓储只读写自己那一侧。
+ */
+export function ensureFolderLibrarySchema(db) {
+  const columns = new Set(db.prepare('PRAGMA table_info(folders)').all().map((row) => row.name));
+  if (!columns.has('library')) {
+    db.exec("ALTER TABLE folders ADD COLUMN library TEXT NOT NULL DEFAULT 'video';");
+  }
+  db.exec('CREATE INDEX IF NOT EXISTS idx_folders_library ON folders(library, level ASC, sort_order ASC, name ASC);');
+
+  // 旧数据修补：被图片引用的目录（及其祖先）属于图片库；含视频的子树保持视频库不动。
+  let referenced = [];
+  try {
+    referenced = db.prepare('SELECT DISTINCT folder_id AS id FROM images WHERE folder_id IS NOT NULL').all();
+  } catch {
+    return;
+  }
+  if (!referenced.length) return;
+
+  const videoFolderIds = new Set(db.prepare('SELECT DISTINCT folder_id AS id FROM videos WHERE folder_id IS NOT NULL').all().map((row) => row.id));
+  const childrenOf = db.prepare('SELECT id FROM folders WHERE parent_id = ?');
+  const parentOf = db.prepare('SELECT parent_id FROM folders WHERE id = ?');
+  const markImage = db.prepare("UPDATE folders SET library = 'image' WHERE id = ? AND library != 'image'");
+
+  const subtreeHasVideo = (rootId) => {
+    const queue = [rootId];
+    const seen = new Set();
+    while (queue.length) {
+      const id = queue.shift();
+      if (seen.has(id)) continue;
+      seen.add(id);
+      if (videoFolderIds.has(id)) return true;
+      for (const child of childrenOf.all(id)) queue.push(child.id);
+    }
+    return false;
+  };
+
+  for (const row of referenced) {
+    let current = row.id;
+    const chain = [];
+    while (current && !chain.includes(current)) {
+      chain.push(current);
+      current = parentOf.get(current)?.parent_id ?? null;
+    }
+    for (const id of chain) {
+      if (subtreeHasVideo(id)) continue;
+      markImage.run(id);
+    }
+  }
 }
 
 

@@ -35,9 +35,9 @@ function ImageLibraryWorkbench({ isMobile, styles }) {
     if (!name) { setError('请输入分类名称'); return; }
     try {
       if (folderDialog.mode === 'create') {
-        await call('/api/media-center/folders', { method: 'POST', body: { name, parent_id: folderDialog.parentId || null } });
+        await call('/api/media-center/image-folders', { method: 'POST', body: { name, parent_id: folderDialog.parentId || null } });
       } else {
-        await call('/api/media-center/folders/' + folderDialog.folderId, { method: 'PUT', body: { name } });
+        await call('/api/media-center/image-folders/' + folderDialog.folderId, { method: 'PUT', body: { name } });
       }
       setFolderDialog(null);
       await loadFolders();
@@ -47,7 +47,7 @@ function ImageLibraryWorkbench({ isMobile, styles }) {
   const deleteFolder = async (node) => {
     if (!window.confirm('删除分类「' + node.name + '」？其中的图片会回到根目录，不会删除源文件。')) return;
     try {
-      await call('/api/media-center/folders/' + node.id, { method: 'DELETE' });
+      await call('/api/media-center/image-folders/' + node.id, { method: 'DELETE' });
       if (selectedFolderId === node.id) setSelectedFolderId(null);
       setMenuFolderId(null);
       await loadFolders();
@@ -67,7 +67,7 @@ function ImageLibraryWorkbench({ isMobile, styles }) {
 
   const loadFolders = async () => {
     try {
-      const data = await call('/api/media-center/folders');
+      const data = await call('/api/media-center/image-folders');
       setFolders(data.folders || []);
     } catch (e) { setError(e.message); }
   };

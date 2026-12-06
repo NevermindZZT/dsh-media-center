@@ -13,6 +13,10 @@ export function createImageModule(ctx) {
         messages: [
           ...MUSIC_MESSAGES,
           '目录不可用',
+          '父分类不属于图片库',
+          '分类名称不能为空',
+          '分类不存在或不属于当前素材库',
+          '目标父分类不属于当前素材库，请刷新后重试',
           'directory_path must be an absolute path',
           'directory_path must be a directory',
           '未选择要删除的图片',

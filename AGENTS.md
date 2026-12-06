@@ -42,11 +42,13 @@
 3. **数据存储路径规范**：
    - 数据库默认文件：`<WorkspaceRoot>/.dsh-media-center/media_center.db`。从旧版 `.dsh-video-manager/` 升级时首次启动自动迁移数据与缓存，并更新缓存路径；旧目录保留备份。
    - 衍生缓存默认目录：`<WorkspaceRoot>/.dsh-media-center/cache/`。
+   - 数据库快照目录：`<WorkspaceRoot>/.dsh-media-center/backups/`，启动时最多每天生成一份并保留最近 7 份（`db/backup.js`，`VACUUM INTO`）。禁止删除或缩短该保留策略而不告知用户：目录树与标注一旦误删无法从源文件恢复。
    - 必须通过 `.gitignore` 将新旧数据目录完整排除，防止大体积二进制缓存污染 Git 仓库。
 4. **功能模块化与边界（核心结构约束）**：
    - Host 端按功能模块组织：`src/host/modules/{system,video,shot,music,project}/`，每个模块导出 `{ id, router, tools, describeError? }`。`api/router.js` 与 `tools/register-tools.js` 只做聚合，**禁止再往聚合层塞具体路由或工具定义**。
    - 跨功能共用的能力必须落在 `src/host/core/`（素材指纹 `source-identity`、HTTP、流式响应、用户可见文案白名单）。**严禁在单个模块里另写一份等价实现**——视频与音乐曾各写一套指纹规则，导致 NAS 重挂载的修复只落到一侧。
    - 所有表的建表与列迁移统一走 `src/host/db/schema.js`（并用 `PRAGMA user_version` 记录结构版本）；`database.js` 只负责连接与迁移编排，不再散落 DDL。模块专属表也在 `schema.js` 定义，store 构造时调用对应的 `ensure*Schema(db)`。
+   - 分类目录按素材库隔离：`folders` 表用 `library` 列区分 `video` / `image`，`db.folders` 只读写视频库、`db.imageFolders` 只读写图片库。**禁止绕过仓储直接 `SELECT/UPDATE folders`**，也禁止把某个模块的目录操作接到另一侧的仓储上——历史上图片库复用视频目录树，导致在图片库删除一个“多出来的空目录”时把视频目录树整棵删掉。新增素材类型必须使用自己的 `library` 值并走自己的仓储实例。
    - URL 与工具命名遵循功能命名空间：音乐 `/music`、`media_center_music_*`；项目 `/projects`、`media_center_project_*`。禁止再新增 `/editing/` 前缀（旧路径只作为兼容别名）。
    - 客户端源码放在 `src/client/*.js`，修改后必须执行 `npm run build:client` 重新生成 `client.js`；**禁止直接手改 `client.js`**。发布流水线会执行 `npm run check:client` 校验二者一致。
    - 视频工作台的渲染已拆成 `41-video-left-column` / `42-video-grid` / `43-video-detail` / `44-video-modals` 四个 `renderX(vm)` 子组件：`MediaCenterWorkbench` 只保留状态与副作用，新增渲染逻辑请放进对应部件，不要继续塞回 `40-video.js`。
