@@ -44,7 +44,10 @@ export function createImageRouter(ctx) {
 
     if (pathname === '/api/media-center/images/stacks/recompute' && method === 'POST') {
       const body = await parseJsonBody(req);
-      const stacks = await imageService.clusterBursts({ folderId: body.folder_id || null });
+      const stacks = await imageService.clusterBursts({
+        folderId: body.folder_id || null,
+        imageIds: Array.isArray(body.image_ids) && body.image_ids.length ? body.image_ids : null
+      });
       return jsonResponse(res, { success: true, stacks });
     }
 
@@ -53,6 +56,7 @@ export function createImageRouter(ctx) {
       const body = await parseJsonBody(req);
       const result = await imageAi.cull({
         folderId: body.folder_id || null,
+        imageIds: Array.isArray(body.image_ids) && body.image_ids.length ? body.image_ids : null,
         limit: Number(body.limit) > 0 ? Number(body.limit) : 20,
         dryRun: body.dry_run === true
       });

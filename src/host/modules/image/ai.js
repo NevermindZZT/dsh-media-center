@@ -77,9 +77,12 @@ export class ImageAiCuller {
     return picked;
   }
 
-  async cull({ folderId = null, limit = 30, dryRun = false } = {}) {
+  async cull({ folderId = null, imageIds = null, limit = 30, dryRun = false } = {}) {
     if (!this.analyzer?.analyzeImagePrompt) throw new Error('视觉模型通道不可用');
-    const picked = this.candidates({ folderId, limit: Math.min(50, Math.max(1, limit)) });
+    const selected = Array.isArray(imageIds) && imageIds.length ? [...new Set(imageIds)].slice(0, 50) : null;
+    const picked = selected
+      ? this.service.imagesByIds(selected).map(image => ({ image }))
+      : this.candidates({ folderId, limit: Math.min(50, Math.max(1, limit)) });
     if (!picked.length) return { scored: 0, good: 0, normal: 0, rejected: 0, skipped: [], dry_run: !!dryRun, candidates: [] };
 
     const runId = `air_${crypto.randomBytes(12).toString('hex')}`;
@@ -142,7 +145,7 @@ export class ImageAiCuller {
 
     this.store.insertAiRun({
       id: runId,
-      scope_json: JSON.stringify({ folder_id: folderId, limit, dry_run: !!dryRun }),
+      scope_json: JSON.stringify({ folder_id: folderId, image_ids: selected || null, limit, dry_run: !!dryRun }),
       provider,
       model,
       image_count: summary.scored,

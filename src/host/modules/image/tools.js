@@ -70,6 +70,7 @@ export function createImageTools(ctx) {
     parameters: {
       type: 'object',
       properties: {
+        image_ids: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 50, description: '只评估用户选中的这些图片；省略则按分类自动挑选。' },
         folder_id: { type: 'string', description: '分类 ID；省略则作用于全部图片。' },
         limit: { type: 'integer', minimum: 1, maximum: 50, description: '本次最多评估张数，默认 20。' },
         dry_run: { type: 'boolean', description: '为 true 时只返回建议，不写入标记。' }
@@ -78,7 +79,12 @@ export function createImageTools(ctx) {
     },
     async execute(args) {
       if (!imageAi) return { success: false, error: 'AI 选片不可用' };
-      return { success: true, ...(await imageAi.cull({ folderId: args?.folder_id || null, limit: args?.limit || 20, dryRun: args?.dry_run === true })) };
+      return { success: true, ...(await imageAi.cull({
+        folderId: args?.folder_id || null,
+        imageIds: Array.isArray(args?.image_ids) && args.image_ids.length ? args.image_ids : null,
+        limit: args?.limit || 20,
+        dryRun: args?.dry_run === true
+      })) };
     }
   });
 

@@ -55,20 +55,31 @@ export class FolderRepository {
       GROUP BY folder_id
     `).all();
 
+    let imageCounts = [];
+    try {
+      imageCounts = this.db.prepare('SELECT folder_id, COUNT(*) as count FROM images GROUP BY folder_id').all();
+    } catch { imageCounts = []; }
+
     const countMap = {};
     for (const vc of videoCounts) {
-      countMap[vc.folder_id] = { count: vc.count, analyzedCount: vc.analyzed_count };
+      countMap[vc.folder_id] = { count: vc.count, analyzedCount: vc.analyzed_count, imageCount: 0 };
+    }
+    for (const ic of imageCounts) {
+      const entry = countMap[ic.folder_id] || { count: 0, analyzedCount: 0, imageCount: 0 };
+      entry.imageCount = ic.count;
+      countMap[ic.folder_id] = entry;
     }
 
     const folderMap = new Map();
     const rootNodes = [];
 
     for (const f of folders) {
-      const stats = countMap[f.id] || { count: 0, analyzedCount: 0 };
+      const stats = countMap[f.id] || { count: 0, analyzedCount: 0, imageCount: 0 };
       const node = {
         ...f,
         videoCount: stats.count,
         analyzedCount: stats.analyzedCount,
+        imageCount: stats.imageCount || 0,
         children: []
       };
       folderMap.set(f.id, node);

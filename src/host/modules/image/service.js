@@ -268,13 +268,48 @@ export class ImageService {
     });
   }
 
-  /** 连拍聚类：同目录、相邻拍摄时间（默认 1 秒）且同机型，2 张以上成组。 */
-  async clusterBursts({ folderId = null } = {}) {
-    const folderIds = folderId ? this.db.getAllDescendantFolderIds(folderId) : null;
-    const gapSeconds = Number(this.db.getSetting('image_burst_gap_seconds')) || DEFAULT_BURST_GAP_SECONDS;
-    this.store.removeAutoStacks(folderIds);
+  /** 供选中项处理使用：按 id 返回图片 DTO。 */
+  imagesByIds(ids) {
+    const unique = [...new Set(Array.isArray(ids) ? ids : [])];
+    return unique.map(id => this.store.get(id)).filter(Boolean).map(row => this.#toImageDto(row));
+  }
 
-    const rows = this.store.listAutoStackCandidates({ folderIds });
+  /**
+   * 连拍聚类：同目录、相邻拍摄时间（默认 1 秒）且同机型，2 张以上成组。
+   * 传入 imageIds 时只在所选范围内重算：只解散涉及这些图片的自动堆叠，不影响其他分组。
+   */
+  async clusterBursts({ folderId = null, imageIds = null } = {}) {
+    const gapSeconds = Number(this.db.getSetting('image_burst_gap_seconds')) || DEFAULT_BURST_GAP_SECONDS;
+    const selected = Array.isArray(imageIds) && imageIds.length ? [...new Set(imageIds)].slice(0, 2000) : null;
+
+    let rows;
+    if (selected) {
+      const dissolved = new Set();
+      const protectedIds = new Set();
+      for (const id of selected) {
+        const row = this.store.get(id);
+        if (!row?.stack_id || dissolved.has(row.stack_id)) continue;
+        const stack = this.store.getStack(row.stack_id);
+        if (stack?.source === 'auto') {
+          this.store.dissolveStack(stack.id);
+          dissolved.add(stack.id);
+        } else if (stack) {
+          // 手动堆叠保持原样，其成员不参与自动聚类
+          for (const member of this.store.listStackMembers(stack.id)) protectedIds.add(member.id);
+          dissolved.add(stack.id);
+        }
+      }
+      rows = selected
+        .map(id => this.store.get(id))
+        .filter(row => row && row.captured_at && !protectedIds.has(row.id))
+        .sort((a, b) => (a.folder_id || '').localeCompare(b.folder_id || '')
+          || Date.parse(a.captured_at) - Date.parse(b.captured_at)
+          || a.file_name.localeCompare(b.file_name));
+    } else {
+      const folderIds = folderId ? this.db.getAllDescendantFolderIds(folderId) : null;
+      this.store.removeAutoStacks(folderIds);
+      rows = this.store.listAutoStackCandidates({ folderIds });
+    }
     let created = 0;
     let run = [];
     const flush = () => {

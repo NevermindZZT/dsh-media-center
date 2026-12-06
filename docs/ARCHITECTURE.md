@@ -617,11 +617,11 @@ Host 端在 `/api/media-center` 前缀下注册以下 HTTP 接口。路径按功
 |---|---|---|
 | `GET` | `/images` | 以卡片为单位列出图片（堆叠 / RAW+JPEG 组各算一张），支持分类、标记与文件名筛选 |
 | `POST` | `/images/import` | 导入目录并镜像子目录；同一按快门的 RAW+JPEG 归为一张，按 1 秒阈值自动堆叠连拍 |
-| `POST` | `/images/stacks/recompute` | 重新识别连拍（保留手动堆叠） |
+| `POST` | `/images/stacks/recompute` | 按选中照片（`image_ids`）或整个分类重新识别连拍；手动堆叠不受影响 |
 | `GET` | `/images/:id` | 单张详情：所在堆叠、同组格式（RAW/JPEG/HEIC）与 EXIF 元数据（时间、相机、镜头、光圈、快门、ISO、焦距、曝光补偿、白平衡、GPS） |
 | `GET` | `/images/:id/thumb` | `/images/:id/preview` | 缩略图与预览（RAW 用内嵌 JPEG 生成，HEIC 依赖 ffmpeg 的 libheif） |
 | `PUT` | `POST` | `/images/:id` | `/images/ratings` | 单张或批量标记：好片 / 普通 / 废片 / 未标记 |
-| `POST` | `/images/ai-cull` | AI 选片：视觉模型给出建议标记（`rating_source='ai'`），不删除任何文件 |
+| `POST` | `/images/ai-cull` | 对选中照片（`image_ids`）或整个分类执行 AI 选片，只写建议标记（`rating_source='ai'`），不删除任何文件 |
 | `POST` | `/image-stacks` | `DELETE /image-stacks/:id` | 手动堆叠 / 取消堆叠 |
 | `POST` | `/images/delete-preview` | `/images/delete` | 删除前预览与执行；`confirm_text` 必须等于张数，删除前校验指纹与目录归属 |
 

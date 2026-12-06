@@ -4959,6 +4959,44 @@ function ImageLibraryWorkbench({ isMobile, styles }) {
   const [deleteConfirm, setDeleteConfirm] = useState('');
   const [deleteMode, setDeleteMode] = useState('all');
   const [lightbox, setLightbox] = useState(false);
+  const [menuFolderId, setMenuFolderId] = useState(null);
+  const [folderDialog, setFolderDialog] = useState(null);
+
+  const openFolderDialog = (mode, node) => {
+    setMenuFolderId(null);
+    setFolderDialog({ mode, parentId: node ? node.id : null, folderId: node ? node.id : null, name: mode === 'rename' && node ? node.name : '' });
+  };
+
+  const submitFolderDialog = async () => {
+    const name = (folderDialog?.name || '').trim();
+    if (!name) { setError('请输入分类名称'); return; }
+    try {
+      if (folderDialog.mode === 'create') {
+        await call('/api/media-center/folders', { method: 'POST', body: { name, parent_id: folderDialog.parentId || null } });
+      } else {
+        await call('/api/media-center/folders/' + folderDialog.folderId, { method: 'PUT', body: { name } });
+      }
+      setFolderDialog(null);
+      await loadFolders();
+    } catch (e) { setError(e.message); }
+  };
+
+  const deleteFolder = async (node) => {
+    if (!window.confirm('删除分类「' + node.name + '」？其中的图片会回到根目录，不会删除源文件。')) return;
+    try {
+      await call('/api/media-center/folders/' + node.id, { method: 'DELETE' });
+      if (selectedFolderId === node.id) setSelectedFolderId(null);
+      setMenuFolderId(null);
+      await loadFolders();
+      await loadImages();
+      setNotice('已删除分类，图片已回到根目录');
+    } catch (e) { setError(e.message); }
+  };
+
+  const menuItem = (label, onClick, color) => h('button', {
+    style: { textAlign: 'left', border: 'none', background: 'transparent', cursor: 'pointer', padding: '6px 8px', fontSize: 12, borderRadius: 4, color: color || 'var(--dsw-alias-label-primary)' },
+    onClick: (event) => { event.stopPropagation(); setMenuFolderId(null); onClick(); }
+  }, label);
 
   const call = (url, options) => requestJSON(url, { ...options, label: '图片库' });
 
@@ -5049,11 +5087,12 @@ function ImageLibraryWorkbench({ isMobile, styles }) {
   };
 
   const runAiCull = async () => {
+    if (!selectedIds.size) { setError('请先选择要评估的照片'); return; }
     setAiRunning(true); setError(''); setNotice('');
     try {
       const data = await call('/api/media-center/images/ai-cull', {
         method: 'POST',
-        body: { folder_id: selectedFolderId || null, limit: 20 }
+        body: { image_ids: [...selectedIds] }
       });
       setNotice(`AI 选片完成：好片 ${data.good}，普通 ${data.normal}，废片 ${data.rejected}，跳过 ${data.skipped.length}`);
       await loadImages();
@@ -5063,11 +5102,13 @@ function ImageLibraryWorkbench({ isMobile, styles }) {
   };
 
   const recomputeBursts = async () => {
+    if (!selectedIds.size) { setError('请先选择要识别连拍的照片'); return; }
     try {
       const data = await call('/api/media-center/images/stacks/recompute', {
-        method: 'POST', body: { folder_id: selectedFolderId || null }
+        method: 'POST', body: { image_ids: [...selectedIds] }
       });
-      setNotice(`已识别 ${data.stacks} 组连拍`);
+      setSelectedIds(new Set());
+      setNotice(`已在所选照片中识别出 ${data.stacks} 组连拍`);
       await loadImages();
     } catch (e) { setError(e.message); }
   };
@@ -5126,18 +5167,31 @@ function ImageLibraryWorkbench({ isMobile, styles }) {
   const ratingColor = rating => ({ good: '#16a34a', normal: '#64748b', rejected: '#dc2626' }[rating] || 'transparent');
 
   const renderTree = (nodes, depth = 0) => (nodes || []).map(node => h(React.Fragment, { key: node.id },
-    h('div', {
-      style: {
-        padding: '5px 10px', paddingLeft: 10 + depth * 14, cursor: 'pointer', borderRadius: 5, margin: '2px 4px',
-        fontSize: 12.5, display: 'flex', alignItems: 'center', gap: 6,
-        backgroundColor: selectedFolderId === node.id ? 'var(--dsw-alias-bg-layer-2)' : 'transparent',
-        color: 'var(--dsw-alias-label-primary)'
+    h('div', { style: { position: 'relative' } },
+      h('div', {
+        style: {
+          padding: '5px 6px 5px 10px', paddingLeft: 10 + depth * 14, cursor: 'pointer', borderRadius: 5, margin: '2px 4px',
+          fontSize: 12.5, display: 'flex', alignItems: 'center', gap: 6,
+          backgroundColor: selectedFolderId === node.id ? 'var(--dsw-alias-bg-layer-2)' : 'transparent',
+          color: 'var(--dsw-alias-label-primary)'
+        },
+        onClick: () => setSelectedFolderId(node.id)
       },
-      onClick: () => setSelectedFolderId(node.id)
-    },
-      Icon.folder({ size: 13 }),
-      h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, node.name),
-      h('span', { style: { marginLeft: 'auto', color: 'var(--dsw-alias-label-secondary)', fontSize: 11 } }, node.imageCount || 0)
+        Icon.folder({ size: 13 }),
+        h('span', { style: { flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, node.name),
+        h('span', { style: { color: 'var(--dsw-alias-label-secondary)', fontSize: 11 } }, node.imageCount || 0),
+        h('button', {
+          style: { border: 'none', background: 'transparent', cursor: 'pointer', color: 'var(--dsw-alias-label-secondary)', padding: '0 2px', fontSize: 13, lineHeight: 1 },
+          onClick: (event) => { event.stopPropagation(); setMenuFolderId(menuFolderId === node.id ? null : node.id); }
+        }, '···')
+      ),
+      menuFolderId === node.id && h('div', {
+        style: { position: 'absolute', right: 6, top: '100%', zIndex: 30, minWidth: 120, display: 'flex', flexDirection: 'column', backgroundColor: 'var(--dsw-alias-bg-layer-1)', border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 6, boxShadow: '0 6px 18px rgba(0,0,0,0.18)', padding: 4 }
+      },
+        menuItem('新建子分类', () => openFolderDialog('create', node)),
+        menuItem('重命名', () => openFolderDialog('rename', node)),
+        menuItem('删除分类', () => deleteFolder(node), '#dc2626')
+      )
     ),
     node.children?.length ? renderTree(node.children, depth + 1) : null
   ));
@@ -5164,8 +5218,7 @@ function ImageLibraryWorkbench({ isMobile, styles }) {
         }),
         h('button', { style: { ...buttonPrimaryStyle, width: '100%' }, disabled: importing, onClick: runImport },
           importing ? '导入中…' : '导入图片目录'),
-        h('button', { style: { ...buttonSecondaryStyle, width: '100%' }, onClick: recomputeBursts }, '重新识别连拍'),
-        h('button', { style: { ...buttonSecondaryStyle, width: '100%' }, disabled: aiRunning, onClick: runAiCull }, aiRunning ? 'AI 选片中…' : 'AI 选片（20 张）')
+
       ),
       h('div', {
         style: {
@@ -5205,6 +5258,16 @@ function ImageLibraryWorkbench({ isMobile, styles }) {
           h('button', { style: buttonSecondaryStyle, onClick: () => rate('normal') }, '普通'),
           h('button', { style: buttonSecondaryStyle, onClick: () => rate('rejected') }, '废片'),
           h('button', { style: buttonSecondaryStyle, onClick: stackSelected }, '堆叠'),
+          h('button', {
+            style: { ...buttonSecondaryStyle, opacity: selectedIds.size ? 1 : 0.5 },
+            disabled: !selectedIds.size || aiRunning,
+            onClick: runAiCull
+          }, aiRunning ? 'AI 选片中…' : 'AI 选片'),
+          h('button', {
+            style: { ...buttonSecondaryStyle, opacity: selectedIds.size ? 1 : 0.5 },
+            disabled: !selectedIds.size,
+            onClick: recomputeBursts
+          }, '识别连拍'),
           h('button', { style: { ...buttonSecondaryStyle, color: '#dc2626' }, onClick: openDelete }, '删除源文件')
         )
       ),
@@ -5370,6 +5433,23 @@ function ImageLibraryWorkbench({ isMobile, styles }) {
         activeImage.preview_url
           ? h('img', { src: activeImage.preview_url, alt: activeImage.file_name, style: { maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' } })
           : h('div', { style: { color: '#fff', fontSize: 13 } }, '暂无预览')
+      )
+    ),
+
+    folderDialog && h('div', { style: modalOverlayStyle },
+      h('div', { style: { ...modalCardStyle, width: 340 } },
+        h('h3', { style: { margin: '0 0 8px', fontSize: 14 } }, folderDialog.mode === 'create' ? '新建子分类' : '重命名分类'),
+        h('input', {
+          autoFocus: true,
+          style: { ...inputStyle, width: '100%' },
+          value: folderDialog.name,
+          onChange: event => setFolderDialog({ ...folderDialog, name: event.target.value }),
+          onKeyDown: event => { if (event.key === 'Enter') submitFolderDialog(); }
+        }),
+        h('div', { style: { display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 10 } },
+          h('button', { style: buttonSecondaryStyle, onClick: () => setFolderDialog(null) }, '取消'),
+          h('button', { style: buttonPrimaryStyle, disabled: !(folderDialog.name || '').trim(), onClick: submitFolderDialog }, '确定')
+        )
       )
     ),
 
