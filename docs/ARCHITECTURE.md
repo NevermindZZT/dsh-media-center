@@ -165,7 +165,7 @@ export function createMusicModule(ctx) {
 并用 `PRAGMA user_version` 记录结构版本。基础表（设置、目录、视频、分镜、音频、检索索引）
 与模块专属表（音乐目录、音乐分析档案、剪辑项目）都在 `schema.js` 中以幂等函数创建；
 模块 store 构造时调用对应的 `ensure*Schema(db)`，因此单独构造 store 的测试依然自洽。
-当前结构版本为 2。
+当前结构版本为 3（新增图片库的四张表）。
 
 ### 3.4 客户端源码与 bundle
 
@@ -202,7 +202,7 @@ DSH 的 client 是"一个包一个 bundle"，运行时无法 `require` 相对源
 
 数据库启用 `PRAGMA foreign_keys = ON;` 保障级联关系一致性。
 所有表的建表与列迁移统一由 `src/host/db/schema.js` 的 `applySchema(db)` 创建，函数幂等，并用
-`PRAGMA user_version` 记录结构版本（当前为 2）；`database.js` 只负责连接与迁移编排。
+`PRAGMA user_version` 记录结构版本（当前为 3）；`database.js` 只负责连接与迁移编排。
 音乐目录、音乐分析档案、剪辑项目这类模块专属表同样在 `schema.js` 中定义，模块 store 构造时
 调用 `ensureMusicCatalogSchema` / `ensureMusicAnalysisSchema` / `ensureProjectSchema`，
 既保证单独构造 store 的测试自洽，也把"哪些表属于哪个功能"集中在一处。
@@ -492,7 +492,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS video_shots_fts USING fts5(
 
 客户端源码按功能拆分为 `src/client/*.js` 部件（`00-bootstrap`、`10-shared-ui`、`20-music`、
 `30-project`、`40-video` 工作台壳与数据逻辑、`41-video-left-column` / `42-video-grid` /
-`43-video-detail` / `44-video-modals` 四个渲染子组件、`99-register`），由
+`43-video-detail` / `44-video-modals` 四个渲染子组件、`50-image-library`、`99-register`），由
 `scripts/build-client.mjs` 零依赖拼接为单文件 `client.js`。
 
 视频工作台的拆分方式是固定的「vm 传参」约定：`MediaCenterWorkbench` 保留全部状态与副作用，
@@ -611,6 +611,20 @@ Host 端在 `/api/media-center` 前缀下注册以下 HTTP 接口。路径按功
 | `GET` | `/music/:id/stream` | 音频分片播放（支持 Range） |
 | `POST` | `/music/jamendo/search` | 搜索 Jamendo 元数据（不下载、不代表授权） |
 
+**image 模块（图片库）**
+
+| 方法 | 路由路径 | 功能说明 |
+|---|---|---|
+| `GET` | `/images` | 以卡片为单位列出图片（堆叠 / RAW+JPEG 组各算一张），支持分类、标记与文件名筛选 |
+| `POST` | `/images/import` | 导入目录并镜像子目录；同一按快门的 RAW+JPEG 归为一张，按 1 秒阈值自动堆叠连拍 |
+| `POST` | `/images/stacks/recompute` | 重新识别连拍（保留手动堆叠） |
+| `GET` | `/images/:id` | 单张详情：所在堆叠、同组格式（RAW/JPEG/HEIC）与元数据 |
+| `GET` | `/images/:id/thumb` | `/images/:id/preview` | 缩略图与预览（RAW 用内嵌 JPEG 生成，HEIC 依赖 ffmpeg 的 libheif） |
+| `PUT` | `POST` | `/images/:id` | `/images/ratings` | 单张或批量标记：好片 / 普通 / 废片 / 未标记 |
+| `POST` | `/images/ai-cull` | AI 选片：视觉模型给出建议标记（`rating_source='ai'`），不删除任何文件 |
+| `POST` | `/image-stacks` | `DELETE /image-stacks/:id` | 手动堆叠 / 取消堆叠 |
+| `POST` | `/images/delete-preview` | `/images/delete` | 删除前预览与执行；`confirm_text` 必须等于张数，删除前校验指纹与目录归属 |
+
 **project 模块（项目库）**
 
 | 方法 | 路由路径 | 功能说明 |
@@ -623,7 +637,7 @@ Host 端在 `/api/media-center` 前缀下注册以下 HTTP 接口。路径按功
 
 ### 7.2 Model-Facing Agent Tools 契约一览
 
-向 DSH 运行时注册的 28 个工具，均遵循输入参数严谨、输出紧凑原则。核心工程工具包括：
+向 DSH 运行时注册的 34 个工具（视频 8 / 分镜 6 / 音乐 7 / 项目 6 / 图片 6 / 配置 1），均遵循输入参数严谨、输出紧凑原则。核心工程工具包括：
 
 1. `media_center_list_folders`：列出资产库多级目录树与统计。
 2. `media_center_scan_directory`：扫描本地物理文件夹镜像导入。
@@ -671,6 +685,8 @@ Host 端在 `/api/media-center` 前缀下注册以下 HTTP 接口。路径按功
    除 FCPXML 外，支持直接生成达芬奇 `.drp` 脚本或基于 Python Scripting API 的直接时间线注入。
 4. **素材人脸与语音说话人聚类 (Face & Speaker Clustering)**：
    利用轻量离线模型对视频中的人物面孔和说话人声音进行无监督聚类，实现按人物角色过滤镜头素材。
-5. **图片素材库（规划中）**：
-   按 `modules/image/` 独立模块接入，复用 `folders` 目录树与 `core/source-identity` 指纹规则；
-   图片使用**独立数据表**而非复用 `videos`，并通过共享目录树视图提供按类型统计。图片只读，缓存仅存放缩略图与 EXIF 解码结果。
+5. **图片素材库（已落地 P1）**：
+   `modules/image/` 自带路由、工具与存储，复用 `folders` 目录树（`getFolderTree` 增加按类型计数）。
+   图片使用独立 `images` / `image_stacks` 表；RAW 不解码，只抽取容器内嵌 JPEG 生成预览；
+   HEIC 预览取决于 ffmpeg 是否带 libheif，缺失时降级为提示。AI 选片只写建议标记，
+   源文件删除必须由用户二次确认并在删除前重校验指纹与目录归属。

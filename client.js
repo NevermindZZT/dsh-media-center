@@ -279,6 +279,15 @@ window.__ModuleLoader__.load({
         h('path', { d: 'M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7' }),
         h('path', { d: 'M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z' })
       ),
+      image: (props) => h('svg', {
+        width: props?.size || 14, height: props?.size || 14, viewBox: '0 0 24 24', fill: 'none',
+        stroke: props?.color || 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round',
+        style: { display: 'inline-block', verticalAlign: 'middle', flexShrink: 0 }
+      },
+        h('rect', { x: 3, y: 3, width: 18, height: 18, rx: 2 }),
+        h('circle', { cx: 8.5, cy: 8.5, r: 1.5 }),
+        h('path', { d: 'M21 15l-5-5L5 21' })
+      ),
       grid: (props) => h('svg', {
         width: props?.size || 14, height: props?.size || 14, viewBox: '0 0 24 24', fill: 'none',
         stroke: props?.color || 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round',
@@ -387,6 +396,7 @@ window.__ModuleLoader__.load({
     const LIBRARY_TABS = [
       // Keep this registry data-driven so a future image library can join the same centered tab bar.
       { id: 'video', label: '视频库', shortLabel: '视频', icon: 'clapperboard' },
+      { id: 'image', label: '图片库', shortLabel: '图片', icon: 'image' },
       { id: 'music', label: '音乐库', shortLabel: '音乐', icon: 'music' },
       { id: 'projects', label: '项目库', shortLabel: '项目', icon: 'film' }
     ];
@@ -3055,6 +3065,10 @@ window.__ModuleLoader__.load({
           h('button', { type: 'button', style: buttonPrimaryStyle, onClick: resumeVideoImport, 'aria-label': '继续上次视频导入' }, '继续导入'),
           h('button', { type: 'button', style: buttonSecondaryStyle, onClick: () => clearPendingImport() }, '忽略')
         ),
+        activeLibrary === 'image' && h(ImageLibraryWorkbench, {
+          isMobile,
+          styles: { inputStyle, buttonPrimaryStyle, buttonSecondaryStyle, modalOverlayStyle, modalCardStyle }
+        }),
         activeLibrary === 'music' && h(MusicLibraryWorkbench, {
               isMobile, mobileTab, setMobileTab, isDraggingRef,
               layout: { bodyStyle, leftColStyle, midColStyle, rightColStyle },
@@ -4921,6 +4935,405 @@ function renderVideoModals(vm) {
             )
           )
         ));
+}
+// 图片库：目录树、卡片网格、堆叠/RAW 切换、三档标记、连拍重算与删除确认。
+function ImageLibraryWorkbench({ isMobile, styles }) {
+  const { inputStyle, buttonPrimaryStyle, buttonSecondaryStyle, modalOverlayStyle, modalCardStyle } = styles;
+  const [folders, setFolders] = useState([]);
+  const [selectedFolderId, setSelectedFolderId] = useState(null);
+  const [cards, setCards] = useState([]);
+  const [totalCards, setTotalCards] = useState(0);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [query, setQuery] = useState('');
+  const [ratingFilter, setRatingFilter] = useState('');
+  const [selectedIds, setSelectedIds] = useState(new Set());
+  const [detail, setDetail] = useState(null);
+  const [detailFormatId, setDetailFormatId] = useState(null);
+  const [stackIndex, setStackIndex] = useState(0);
+  const [importPath, setImportPath] = useState('');
+  const [importing, setImporting] = useState(false);
+  const [aiRunning, setAiRunning] = useState(false);
+  const [deleteDialog, setDeleteDialog] = useState(null);
+  const [deleteConfirm, setDeleteConfirm] = useState('');
+  const [deleteMode, setDeleteMode] = useState('all');
+
+  const call = (url, options) => requestJSON(url, { ...options, label: '图片库' });
+
+  const loadFolders = async () => {
+    try {
+      const data = await call('/api/media-center/folders');
+      setFolders(data.folders || []);
+    } catch (e) { setError(e.message); }
+  };
+
+  const loadImages = async ({ resetOffset = true } = {}) => {
+    setLoading(true); setError('');
+    try {
+      const params = new URLSearchParams();
+      if (selectedFolderId) params.set('folder_id', selectedFolderId);
+      if (query) params.set('query', query);
+      if (ratingFilter) params.set('rating', ratingFilter);
+      params.set('limit', '120');
+      if (!resetOffset) params.set('offset', '0');
+      const data = await call(`/api/media-center/images?${params.toString()}`);
+      setCards(data.cards || []);
+      setTotalCards(data.total_cards || 0);
+    } catch (e) { setError(e.message); }
+    finally { setLoading(false); }
+  };
+
+  useEffect(() => { loadFolders(); }, []);
+  useEffect(() => { loadImages(); setSelectedIds(new Set()); }, [selectedFolderId, ratingFilter]);
+
+  const openDetail = async (imageId) => {
+    try {
+      const data = await call(`/api/media-center/images/${imageId}`);
+      setDetail(data);
+      setDetailFormatId(data.image.id);
+      setStackIndex(data.stack ? data.stack.index : 0);
+    } catch (e) { setError(e.message); }
+  };
+
+  const activeImage = (() => {
+    if (!detail) return null;
+    if (detailFormatId && detail.image.id === detailFormatId) return detail.image;
+    const rendition = (detail.renditions || []).find(item => item.id === detailFormatId);
+    return rendition || detail.image;
+  })();
+
+  const navigateStack = (delta) => {
+    if (!detail?.stack?.members?.length) return;
+    const next = (stackIndex + delta + detail.stack.members.length) % detail.stack.members.length;
+    setStackIndex(next);
+    const member = detail.stack.members[next];
+    setDetail({ ...detail, image: member, renditions: member.renditions || [member] });
+    setDetailFormatId(member.id);
+  };
+
+  const rate = async (rating) => {
+    const ids = selectedIds.size ? [...selectedIds] : (activeImage ? [activeImage.id] : []);
+    if (!ids.length) return;
+    try {
+      await call('/api/media-center/images/ratings', { method: 'POST', body: { image_ids: ids, rating } });
+      setNotice(`已标记 ${ids.length} 张为${ratingLabel(rating)}`);
+      await loadImages();
+      if (activeImage) await openDetail(activeImage.id);
+    } catch (e) { setError(e.message); }
+  };
+
+  const ratingLabel = (rating) => ({ good: '好片', normal: '普通', rejected: '废片', unrated: '未标记' }[rating] || rating);
+
+  const toggleSelect = (imageId) => {
+    setSelectedIds(prev => {
+      const next = new Set(prev);
+      if (next.has(imageId)) next.delete(imageId); else next.add(imageId);
+      return next;
+    });
+  };
+
+  const runImport = async () => {
+    if (!importPath.trim()) { setError('请填写要导入的目录绝对路径'); return; }
+    setImporting(true); setError(''); setNotice('');
+    try {
+      const data = await call('/api/media-center/images/import', {
+        method: 'POST',
+        body: { directory_path: importPath.trim(), folder_id: selectedFolderId || null }
+      });
+      setNotice(`导入 ${data.imported} 张，跳过重复 ${data.duplicated} 张，自动堆叠 ${data.stacks} 组`);
+      await loadFolders(); await loadImages();
+    } catch (e) { setError(e.message); }
+    finally { setImporting(false); }
+  };
+
+  const runAiCull = async () => {
+    setAiRunning(true); setError(''); setNotice('');
+    try {
+      const data = await call('/api/media-center/images/ai-cull', {
+        method: 'POST',
+        body: { folder_id: selectedFolderId || null, limit: 20 }
+      });
+      setNotice(`AI 选片完成：好片 ${data.good}，普通 ${data.normal}，废片 ${data.rejected}，跳过 ${data.skipped.length}`);
+      await loadImages();
+      if (activeImage) await openDetail(activeImage.id);
+    } catch (e) { setError(e.message); }
+    finally { setAiRunning(false); }
+  };
+
+  const recomputeBursts = async () => {
+    try {
+      const data = await call('/api/media-center/images/stacks/recompute', {
+        method: 'POST', body: { folder_id: selectedFolderId || null }
+      });
+      setNotice(`已识别 ${data.stacks} 组连拍`);
+      await loadImages();
+    } catch (e) { setError(e.message); }
+  };
+
+  const stackSelected = async () => {
+    if (selectedIds.size < 2) { setError('至少选择两张图片才能堆叠'); return; }
+    try {
+      await call('/api/media-center/image-stacks', { method: 'POST', body: { image_ids: [...selectedIds] } });
+      setSelectedIds(new Set()); setNotice('已堆叠'); await loadImages();
+    } catch (e) { setError(e.message); }
+  };
+
+  const openDelete = async () => {
+    if (!selectedIds.size) { setError('请先选择要删除的图片'); return; }
+    try {
+      const data = await call('/api/media-center/images/delete-preview', {
+        method: 'POST', body: { image_ids: [...selectedIds], mode: deleteMode }
+      });
+      setDeleteDialog(data); setDeleteConfirm('');
+    } catch (e) { setError(e.message); }
+  };
+
+  const confirmDelete = async () => {
+    try {
+      const data = await call('/api/media-center/images/delete', {
+        method: 'POST',
+        body: { image_ids: [...selectedIds], mode: deleteMode, confirm_text: deleteConfirm }
+      });
+      setDeleteDialog(null); setSelectedIds(new Set()); setDetail(null);
+      setNotice(`已删除 ${data.deleted_count} 个源文件${data.skipped.length ? `，跳过 ${data.skipped.length} 个` : ''}`);
+      await loadImages();
+    } catch (e) { setError(e.message); }
+  };
+
+  const ratingColor = rating => ({ good: '#16a34a', normal: '#64748b', rejected: '#dc2626' }[rating] || 'transparent');
+
+  const renderTree = (nodes, depth = 0) => (nodes || []).map(node => h(React.Fragment, { key: node.id },
+    h('div', {
+      style: {
+        padding: '5px 10px', paddingLeft: 10 + depth * 14, cursor: 'pointer', borderRadius: 5, margin: '2px 4px',
+        fontSize: 12.5, display: 'flex', alignItems: 'center', gap: 6,
+        backgroundColor: selectedFolderId === node.id ? 'var(--dsw-alias-bg-layer-2)' : 'transparent',
+        color: 'var(--dsw-alias-label-primary)'
+      },
+      onClick: () => setSelectedFolderId(node.id)
+    },
+      Icon.folder({ size: 13 }),
+      h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, node.name),
+      h('span', { style: { marginLeft: 'auto', color: 'var(--dsw-alias-label-secondary)', fontSize: 11 } }, node.imageCount || 0)
+    ),
+    node.children?.length ? renderTree(node.children, depth + 1) : null
+  ));
+
+  const cardStyle = {
+    border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 8, overflow: 'hidden',
+    backgroundColor: 'var(--dsw-alias-bg-layer-1)', cursor: 'pointer', position: 'relative'
+  };
+
+  return h('div', { style: { display: 'flex', gap: 10, height: '100%', minHeight: 0 } },
+    h('aside', {
+      style: {
+        width: isMobile ? 150 : 220, flexShrink: 0, overflowY: 'auto',
+        border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 8,
+        backgroundColor: 'var(--dsw-alias-bg-layer-1)', display: 'flex', flexDirection: 'column'
+      }
+    },
+      h('div', { style: { padding: 8, display: 'flex', flexDirection: 'column', gap: 6 } },
+        h('input', {
+          style: { ...inputStyle, fontSize: 12 },
+          placeholder: '导入目录绝对路径',
+          value: importPath,
+          onChange: event => setImportPath(event.target.value)
+        }),
+        h('button', { style: { ...buttonPrimaryStyle, width: '100%' }, disabled: importing, onClick: runImport },
+          importing ? '导入中…' : '导入图片目录'),
+        h('button', { style: { ...buttonSecondaryStyle, width: '100%' }, onClick: recomputeBursts }, '重新识别连拍'),
+        h('button', { style: { ...buttonSecondaryStyle, width: '100%' }, disabled: aiRunning, onClick: runAiCull }, aiRunning ? 'AI 选片中…' : 'AI 选片（20 张）')
+      ),
+      h('div', {
+        style: {
+          padding: '6px 10px', cursor: 'pointer', fontSize: 12.5, fontWeight: 500,
+          backgroundColor: selectedFolderId === null ? 'var(--dsw-alias-bg-layer-2)' : 'transparent'
+        },
+        onClick: () => setSelectedFolderId(null)
+      }, '全部图片'),
+      h('div', { style: { flex: 1, overflowY: 'auto' } }, renderTree(folders))
+    ),
+
+    h('main', { style: { flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 8 } },
+      h('div', { style: { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' } },
+        h('input', {
+          style: { ...inputStyle, width: 200, fontSize: 12 },
+          placeholder: '搜索文件名',
+          value: query,
+          onChange: event => setQuery(event.target.value),
+          onKeyDown: event => { if (event.key === 'Enter') loadImages(); }
+        }),
+        h('select', {
+          style: { ...inputStyle, fontSize: 12, width: 120 },
+          value: ratingFilter,
+          onChange: event => setRatingFilter(event.target.value)
+        },
+          h('option', { value: '' }, '全部标记'),
+          h('option', { value: 'good' }, '好片'),
+          h('option', { value: 'normal' }, '普通'),
+          h('option', { value: 'rejected' }, '废片'),
+          h('option', { value: 'unrated' }, '未标记')
+        ),
+        h('span', { style: { fontSize: 12, color: 'var(--dsw-alias-label-secondary)' } },
+          `${cards.length} / ${totalCards} 张卡片`),
+        h('div', { style: { marginLeft: 'auto', display: 'flex', gap: 6, alignItems: 'center' } },
+          h('span', { style: { fontSize: 12, color: 'var(--dsw-alias-label-secondary)' } }, `已选 ${selectedIds.size}`),
+          h('button', { style: buttonSecondaryStyle, onClick: () => rate('good') }, '好片'),
+          h('button', { style: buttonSecondaryStyle, onClick: () => rate('normal') }, '普通'),
+          h('button', { style: buttonSecondaryStyle, onClick: () => rate('rejected') }, '废片'),
+          h('button', { style: buttonSecondaryStyle, onClick: stackSelected }, '堆叠'),
+          h('button', { style: { ...buttonSecondaryStyle, color: '#dc2626' }, onClick: openDelete }, '删除源文件')
+        )
+      ),
+      (notice || error) && h('div', {
+        style: { fontSize: 12, color: error ? '#dc2626' : '#16a34a' }
+      }, error || notice),
+
+      h('div', {
+        style: {
+          flex: 1, minHeight: 0, overflowY: 'auto', display: 'grid', gap: 8,
+          gridTemplateColumns: `repeat(auto-fill, minmax(${isMobile ? 110 : 150}px, 1fr))`, alignContent: 'start'
+        }
+      },
+        loading && h('div', { style: { fontSize: 12, color: 'var(--dsw-alias-label-secondary)' } }, '加载中…'),
+        cards.map(card => h('div', {
+          key: card.card_id,
+          style: { ...cardStyle, borderColor: selectedIds.has(card.cover.id) ? '#2563eb' : 'var(--dsw-alias-border-l1)' },
+          onClick: () => openDetail(card.cover.id)
+        },
+          h('div', { style: { position: 'relative', paddingTop: '75%', backgroundColor: 'var(--dsw-alias-bg-layer-2)' } },
+            card.cover.thumb_url
+              ? h('img', {
+                src: card.cover.thumb_url, loading: 'lazy', alt: card.cover.file_name,
+                style: { position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }
+              })
+              : h('div', {
+                style: {
+                  position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center',
+                  fontSize: 11, color: 'var(--dsw-alias-label-secondary)', padding: 6, textAlign: 'center'
+                }
+              }, card.cover.preview_note || '暂无预览'),
+            h('span', {
+              style: {
+                position: 'absolute', top: 4, left: 4, width: 12, height: 12, borderRadius: 3,
+                border: '2px solid #ffffff', backgroundColor: selectedIds.has(card.cover.id) ? '#2563eb' : 'rgba(0,0,0,0.25)'
+              },
+              onClick: event => { event.stopPropagation(); toggleSelect(card.cover.id); }
+            }),
+            card.count > 1 && h('span', {
+              style: {
+                position: 'absolute', top: 4, right: 4, padding: '1px 5px', borderRadius: 4,
+                backgroundColor: 'rgba(0,0,0,0.62)', color: '#fff', fontSize: 10.5
+              }
+            }, `${card.count}`),
+            card.cover.rating !== 'unrated' && h('span', {
+              style: {
+                position: 'absolute', bottom: 4, left: 4, width: 10, height: 10, borderRadius: '50%',
+                backgroundColor: ratingColor(card.cover.rating), border: '2px solid #fff'
+              }
+            })
+          ),
+          h('div', { style: { padding: '4px 6px', fontSize: 11, color: 'var(--dsw-alias-label-secondary)' } },
+            h('div', {
+              style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: 'var(--dsw-alias-label-primary)' }
+            }, card.cover.file_name),
+            h('div', null, [card.cover.format?.toUpperCase(), card.cover.captured_at?.slice(0, 16).replace('T', ' ')].filter(Boolean).join(' · '))
+          )
+        ))
+      )
+    ),
+
+    detail && h('aside', {
+      style: {
+        width: isMobile ? 220 : 380, flexShrink: 0, border: '1px solid var(--dsw-alias-border-l1)',
+        borderRadius: 8, backgroundColor: 'var(--dsw-alias-bg-layer-1)', display: 'flex',
+        flexDirection: 'column', overflow: 'hidden'
+      }
+    },
+      h('div', { style: { padding: 8, display: 'flex', gap: 6, alignItems: 'center', borderBottom: '1px solid var(--dsw-alias-border-l1)' } },
+        h('strong', { style: { fontSize: 12.5, flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
+          activeImage?.file_name || ''),
+        detail.stack && h('span', { style: { fontSize: 11, color: 'var(--dsw-alias-label-secondary)' } },
+          `${stackIndex + 1}/${detail.stack.members.length}`),
+        detail.stack && h('button', { style: buttonSecondaryStyle, onClick: () => navigateStack(-1) }, '‹'),
+        detail.stack && h('button', { style: buttonSecondaryStyle, onClick: () => navigateStack(1) }, '›'),
+        h('button', { style: buttonSecondaryStyle, onClick: () => setDetail(null) }, '关闭')
+      ),
+      h('div', {
+        style: { flex: 1, minHeight: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 8, backgroundColor: 'var(--dsw-alias-bg-base)' }
+      },
+        activeImage?.preview_url
+          ? h('img', {
+            src: activeImage.preview_url, alt: activeImage.file_name,
+            style: { maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }
+          })
+          : h('div', { style: { fontSize: 12, color: 'var(--dsw-alias-label-secondary)', textAlign: 'center' } },
+            activeImage?.preview_note === 'heic_unsupported' ? '当前 ffmpeg 不支持 HEIC 预览，可查看同组 JPEG' : '暂无预览')
+      ),
+      h('div', { style: { padding: 8, display: 'flex', flexDirection: 'column', gap: 8 } },
+        h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
+          (detail.renditions || []).map(item => h('button', {
+            key: item.id,
+            style: item.id === detailFormatId ? { ...buttonPrimaryStyle, fontSize: 11 } : { ...buttonSecondaryStyle, fontSize: 11 },
+            onClick: () => { setDetailFormatId(item.id); }
+          }, item.format.toUpperCase()))
+        ),
+        h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
+          ['good', 'normal', 'rejected', 'unrated'].map(rating => h('button', {
+            key: rating,
+            style: {
+              ...buttonSecondaryStyle, fontSize: 11,
+              borderColor: activeImage?.rating === rating ? ratingColor(rating) : undefined
+            },
+            onClick: () => rate(rating)
+          }, ratingLabel(rating)))
+        ),
+        h('div', { style: { fontSize: 11, color: 'var(--dsw-alias-label-secondary)', lineHeight: 1.7 } },
+          activeImage && [
+            activeImage.captured_at ? `拍摄：${activeImage.captured_at.replace('T', ' ')}` : '拍摄时间未知',
+            activeImage.camera_model ? `${activeImage.camera_model}${activeImage.lens ? ` · ${activeImage.lens}` : ''}` : null,
+            [activeImage.iso ? `ISO ${activeImage.iso}` : null, activeImage.aperture ? `f/${activeImage.aperture}` : null, activeImage.shutter_text, activeImage.focal_length ? `${Math.round(activeImage.focal_length)}mm` : null].filter(Boolean).join(' · ') || null,
+            activeImage.width && activeImage.height ? `${activeImage.width}×${activeImage.height}` : null
+          ].filter(Boolean).map(line => h('div', { key: line }, line))
+        )
+      )
+    ),
+
+    deleteDialog && h('div', { style: modalOverlayStyle },
+      h('div', { style: { ...modalCardStyle, width: 420 } },
+        h('h3', { style: { margin: '0 0 8px', fontSize: 14 } }, '删除原始文件'),
+        h('div', { style: { fontSize: 12, lineHeight: 1.7, color: 'var(--dsw-alias-label-secondary)' } },
+          h('div', null, `将删除 ${deleteDialog.count} 个文件，共 ${(deleteDialog.total_bytes / 1048576).toFixed(1)} MB。`),
+          h('div', { style: { color: '#dc2626' } }, '此操作不可恢复。'),
+          h('div', { style: { marginTop: 6 } }, `范围：${deleteMode === 'all' ? '整组文件' : deleteMode === 'raw' ? '仅 RAW' : '仅 JPEG/HEIC'}`)
+        ),
+        h('select', {
+          style: { ...inputStyle, width: '100%', marginTop: 8 },
+          value: deleteMode,
+          onChange: event => { setDeleteMode(event.target.value); setDeleteDialog(null); openDelete(); }
+        },
+          h('option', { value: 'all' }, '整组文件'),
+          h('option', { value: 'raw' }, '仅 RAW'),
+          h('option', { value: 'jpeg' }, '仅 JPEG/HEIC')
+        ),
+        h('div', { style: { marginTop: 8, fontSize: 12 } }, `请输入 ${deleteDialog.count} 确认：`),
+        h('input', {
+          style: { ...inputStyle, width: '100%' },
+          value: deleteConfirm,
+          onChange: event => setDeleteConfirm(event.target.value)
+        }),
+        h('div', { style: { display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 10 } },
+          h('button', { style: buttonSecondaryStyle, onClick: () => setDeleteDialog(null) }, '取消'),
+          h('button', {
+            style: { ...buttonPrimaryStyle, backgroundColor: '#dc2626' },
+            disabled: deleteConfirm !== String(deleteDialog.count),
+            onClick: confirmDelete
+          }, '确认删除')
+        )
+      )
+    )
+  );
 }
 // register — 插槽注册：把工作台挂到 sidebar.panellist 与 main
     function PanelIcon(props) {

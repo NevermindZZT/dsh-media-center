@@ -52,6 +52,7 @@ src/host/
   tools/register-tools.js 只做注册，约 30 行
 
 src/client/     00-bootstrap / 10-shared-ui / 20-music / 30-project
+                50-image-library（图片库网格 / 详情 / 批量标记 / 删除确认）
                 40-video（工作台壳与数据逻辑）
                 41-video-left-column / 42-video-grid / 43-video-detail / 44-video-modals（渲染子组件）
                 99-register
@@ -93,7 +94,7 @@ scripts/build-client.mjs 零依赖拼接，生成单文件 client.js（npm run b
 
 ---
 
-## 面向 AI Agent 的专属工具集（28 个）
+## 面向 AI Agent 的专属工具集（34 个）
 
 插件安装后，系统运行时会自动向 AI Agent 暴露以下标准化工具：
 
@@ -115,6 +116,12 @@ scripts/build-client.mjs 零依赖拼接，生成单文件 client.js（npm run b
 | `media_center_analyze_shot` | 仅生成单片段精读候选，不覆盖原标注 | `{ video_id, shot_id }` |
 | `media_center_get_shot_analysis` | 查询片段精读记录、候选和用量 | `{ video_id, shot_id, limit? }` |
 | `media_center_apply_shot_analysis` | 经用户明确授权后应用指定候选字段 | `{ run_id, fields, confirmed: true }` |
+| `media_center_image_list` | 列出图片库（堆叠与 RAW/JPEG 组合并为卡片），可按分类/标记/文件名筛选 | `{ folder_id?, rating?, query?, limit?, offset? }` |
+| `media_center_image_import_folder` | 导入目录并镜像子目录，自动识别 RAW 配对与连拍堆叠 | `{ directory_path, folder_id? }` |
+| `media_center_image_rate` | 给图片打三档标记（好片/普通/废片） | `{ image_ids[], rating }` |
+| `media_center_image_stack` | 把多张图片手动堆叠成一组 | `{ image_ids[] }` |
+| `media_center_image_ai_cull` | AI 选片：视觉模型给出建议标记，不删除文件 | `{ folder_id?, limit?, dry_run? }` |
+| `media_center_image_delete` | 物理删除图片源文件，需用户明确要求且确认文本等于张数 | `{ image_ids[], mode?, confirm_text }` |
 | `media_center_configure_ffmpeg` | 查看或手动指定 `ffmpeg.exe` / `ffprobe.exe` 的绝对路径 | `{ ffmpeg_path?, ffprobe_path? }` |
 | `media_center_music_list` | 搜索/分页读取本地音乐资产目录；授权只是用户声明 | `{ query?, license_status?, limit?, offset? }` |
 | `media_center_music_import` | 将用户指定音频加入音乐资产目录（只引用，不复制） | `{ file_path, title?, artist?, source_name? }` |
@@ -158,6 +165,16 @@ scripts/build-client.mjs 零依赖拼接，生成单文件 client.js（npm run b
 ```
 
 ---
+
+## 图片库能力与限制
+
+- **目录组织**：与视频共用同一棵素材树，导入时按磁盘子目录递归镜像。
+- **RAW + JPEG/HEIF 合一**：同一按快门的多种格式在列表里只占一张，详情可切换 RAW / JPEG / HEIC 预览。
+- **堆叠**：支持手动堆叠；导入时按拍摄时间（默认 1 秒阈值）+ 同机型自动识别连拍并堆叠，可随时重算（保留手动堆叠）。
+- **三档标记**：好片 / 普通 / 废片 / 未标记，支持多选批量与按标记筛选。
+- **AI 选片**：把预览图发给当前配置的视觉模型，按严格 JSON 返回评分与理由，只写入 `rating_source='ai'` 的建议标记，不会删除任何文件。
+- **删除源文件**：唯一允许物理删除的入口，必须手动触发 + 输入与张数一致的确认文本；删除前重校验文件指纹与目录归属，并写入删除审计。
+- **已知限制**：RAW 不做解码，只用容器内嵌的 JPEG 预览；HEIC 预览需要 ffmpeg 带 libheif，否则提示降级。
 
 ## 数据持久化与存储位置规范
 

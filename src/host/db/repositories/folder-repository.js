@@ -83,18 +83,21 @@ export class FolderRepository {
       }
     }
 
-    // Rollup video counts from children to parents so ancestors reflect total videos in their subtree
+    // Rollup counts from children to parents so ancestors reflect the whole subtree
     const rollupCounts = (node) => {
       let totalCount = node.videoCount;
       let totalAnalyzed = node.analyzedCount;
+      let totalImages = node.imageCount || 0;
       for (const child of node.children) {
         const childStats = rollupCounts(child);
         totalCount += childStats.count;
         totalAnalyzed += childStats.analyzed;
+        totalImages += childStats.images;
       }
       node.videoCount = totalCount;
       node.analyzedCount = totalAnalyzed;
-      return { count: totalCount, analyzed: totalAnalyzed };
+      node.imageCount = totalImages;
+      return { count: totalCount, analyzed: totalAnalyzed, images: totalImages };
     };
 
     for (const root of rootNodes) {

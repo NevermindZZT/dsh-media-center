@@ -1,4 +1,9 @@
+import path from 'node:path';
 import { AnalysisQueue } from '../ai/analysis-queue.js';
+import { ImageAiCuller } from './image/ai.js';
+import { ImageService } from './image/service.js';
+import { ImageStore } from './image/store.js';
+import { createImageModule } from './image/index.js';
 import { createMusicModule } from './music/index.js';
 import { createProjectModule } from './project/index.js';
 import { createShotModule } from './shot/index.js';
@@ -22,11 +27,33 @@ export function createFeatureModules(ctx) {
     services.shotAnalysisService.store.isVideoBusy = id => analysisQueue.active.has(id);
   }
 
+  // 图片库需要真实数据库与缓存目录；测试里传入空对象时保持不可用而不抛错。
+  if (services.db?.db && !services.imageService) {
+    const imageStore = new ImageStore(services.db);
+    const imageCache = path.join(services.db.cacheDir || services.db.dbDir || '.', 'images');
+    services.imageService = new ImageService({
+      db: services.db,
+      mediaEngine: services.mediaEngine,
+      store: imageStore,
+      cacheDir: imageCache
+    });
+    if (services.videoAiAnalyzer) {
+      services.imageAi = new ImageAiCuller({
+        service: services.imageService,
+        store: imageStore,
+        videoAiAnalyzer: services.videoAiAnalyzer,
+        mediaEngine: services.mediaEngine,
+        cacheDir: imageCache
+      });
+    }
+  }
+
   return [
     createSystemModule(services),
     createVideoModule(services),
     createShotModule(services),
     createMusicModule(services),
-    createProjectModule(services)
+    createProjectModule(services),
+    createImageModule(services)
   ];
 }

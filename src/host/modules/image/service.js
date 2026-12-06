@@ -1,0 +1,476 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import fsp from 'node:fs/promises';
+import path from 'node:path';
+
+import { identityFromStat, identityMatches, pathKey, sameIdentity } from '../../core/source-identity.js';
+import { isImageExtension, sniffImageFormat } from '../../core/image/format.js';
+import { extractEmbeddedJpeg, jpegDimensions, parseExif } from '../../core/image/exif.js';
+import { buildPreviews, dropPreviews } from '../../core/image/thumbnail.js';
+import { imageId } from './store.js';
+
+/**
+ * 图片库业务层：导入镜像、RAW/JPEG 归组、连拍聚类、标记、堆叠与源文件删除。
+ *
+ * 源文件只在两种情况下被写入：用户确认的删除；以及缓存目录内的派生图。其余一律只读。
+ */
+
+const RATINGS = new Set(['unrated', 'good', 'normal', 'rejected']);
+const MAX_SCAN_FILES = 20000;
+const MAX_CARD_SCAN = 8000;
+const DEFAULT_BURST_GAP_SECONDS = 1;
+const PREVIEW_CONCURRENCY = 3;
+
+function basenameNoExt(filePath) {
+  return path.basename(filePath, path.extname(filePath));
+}
+
+function secondsOf(iso) {
+  if (!iso) return null;
+  const millis = Date.parse(iso);
+  return Number.isFinite(millis) ? Math.round(millis / 1000) : null;
+}
+
+function renditionKeyOf({ folderId, capturedAt, fileName }) {
+  const seed = `${folderId || ''}|${basenameNoExt(fileName).toLowerCase()}|${secondsOf(capturedAt) ?? ''}`;
+  return crypto.createHash('sha1').update(seed).digest('hex');
+}
+
+async function mapWithConcurrency(items, limit, worker) {
+  const results = new Array(items.length);
+  let cursor = 0;
+  const runners = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (true) {
+      const index = cursor++;
+      if (index >= items.length) return;
+      results[index] = await worker(items[index], index);
+    }
+  });
+  await Promise.all(runners);
+  return results;
+}
+
+export class ImageService {
+  constructor({ db, mediaEngine, store, cacheDir }) {
+    this.db = db;
+    this.mediaEngine = mediaEngine;
+    this.store = store;
+    this.cacheDir = cacheDir;
+  }
+
+  #thumbUrl(id) { return `/api/media-center/images/${id}/thumb`; }
+  #previewUrl(id) { return `/api/media-center/images/${id}/preview`; }
+
+  #toImageDto(row) {
+    return {
+      id: row.id,
+      format: row.format,
+      file_name: row.file_name,
+      width: row.width,
+      height: row.height,
+      orientation: row.orientation,
+      rating: row.rating,
+      rating_source: row.rating_source,
+      captured_at: row.captured_at,
+      camera_model: row.camera_model,
+      lens: row.lens,
+      iso: row.iso,
+      aperture: row.aperture,
+      shutter_text: row.shutter_text,
+      focal_length: row.focal_length,
+      preview_note: row.preview_note,
+      thumb_url: row.thumb_path ? this.#thumbUrl(row.id) : null,
+      preview_url: row.preview_path ? this.#previewUrl(row.id) : null,
+      ai_score: row.ai_score,
+      ai_verdict: row.ai_verdict,
+      ai_reasons: row.ai_reasons_json ? JSON.parse(row.ai_reasons_json) : null
+    };
+  }
+
+  async importDirectory({ directoryPath, parentFolderId = null, onProgress = null }) {
+    if (typeof directoryPath !== 'string' || !path.isAbsolute(directoryPath)) throw new Error('directory_path must be an absolute path');
+    const realRoot = await fsp.realpath(directoryPath).catch(() => { throw new Error('目录不可用'); });
+    const rootStat = await fsp.stat(realRoot);
+    if (!rootStat.isDirectory()) throw new Error('directory_path must be a directory');
+
+    const rootName = path.basename(realRoot);
+    const rootFolder = this.db.ensureFolder(rootName, realRoot, parentFolderId || null);
+    const files = [];
+
+    const walk = async (dir) => {
+      const entries = await fsp.readdir(dir, { withFileTypes: true });
+      for (const entry of entries) {
+        if (files.length >= MAX_SCAN_FILES) return;
+        const absolute = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          await walk(absolute);
+          continue;
+        }
+        if (!entry.isFile() || !isImageExtension(entry.name)) continue;
+        const relativeDir = path.relative(realRoot, dir);
+        files.push({ absolute, relativeDir });
+      }
+    };
+    await walk(realRoot);
+
+    let imported = 0;
+    let duplicated = 0;
+    let failed = 0;
+    const notes = {};
+    const insertQueue = [];
+
+    for (const file of files) {
+      try {
+        let realPath;
+        try { realPath = await fsp.realpath(file.absolute); } catch { failed++; continue; }
+        if (this.store.getByPath(realPath)) { duplicated++; continue; }
+
+        const folder = file.relativeDir
+          ? this.db.ensureFolder(file.relativeDir.split(path.sep).join('/'), path.dirname(realPath), rootFolder.id)
+          : rootFolder;
+
+        const stat = await fsp.stat(realPath, { bigint: true });
+        const handle = await fsp.open(realPath, 'r');
+        let head;
+        try {
+          const length = Math.min(Number(stat.size) || 0, 512 * 1024);
+          head = Buffer.alloc(length);
+          if (length) await handle.read(head, 0, length, 0);
+        } finally {
+          await handle.close();
+        }
+
+        const { format } = sniffImageFormat(head, realPath);
+        const exif = parseExif(head);
+        if (!exif.width || !exif.height) {
+          const dimensions = jpegDimensions(head);
+          if (dimensions) { exif.width = dimensions.width; exif.height = dimensions.height; }
+        }
+        const id = imageId();
+        const record = {
+          id,
+          folder_id: folder?.id || null,
+          rendition_key: renditionKeyOf({ folderId: folder?.id, capturedAt: exif.captured_at, fileName: realPath }),
+          file_name: path.basename(realPath),
+          file_path: realPath,
+          format,
+          is_primary: format === 'raw' ? 1 : 0,
+          source_identity_json: JSON.stringify(identityFromStat(stat)),
+          file_size: Number(stat.size) || 0,
+          width: exif.width || 0,
+          height: exif.height || 0,
+          orientation: exif.orientation || 1,
+          captured_at: exif.captured_at,
+          captured_at_source: exif.captured_at_source,
+          camera_make: exif.camera_make,
+          camera_model: exif.camera_model,
+          lens: exif.lens,
+          iso: exif.iso,
+          aperture: exif.aperture,
+          shutter_text: exif.shutter_text,
+          focal_length: exif.focal_length
+        };
+        this.store.insert(record);
+        imported++;
+        insertQueue.push({ record, realPath, format });
+        if (onProgress) onProgress({ phase: 'scan', imported, total: files.length });
+      } catch {
+        failed++;
+      }
+    }
+
+    // 归组后再挑主图：RAW 优先，其次体积更大的一张
+    this.#rebalanceRenditions(insertQueue);
+    await this.#buildPreviewsFor(insertQueue, onProgress);
+    const stacks = await this.clusterBursts({ folderId: rootFolder?.id || null });
+
+    return {
+      scanned: files.length,
+      imported,
+      duplicated,
+      failed,
+      stacks,
+      root_folder_id: rootFolder?.id || null,
+      notes
+    };
+  }
+
+  #rebalanceRenditions(inserted) {
+    const keys = new Set(inserted.map(item => item.record.rendition_key));
+    for (const key of keys) {
+      const rows = this.store.listByRenditionKey(key);
+      if (rows.length < 2) continue;
+      const primary = rows.find(row => row.format === 'raw') || rows[0];
+      for (const row of rows) {
+        const shouldBePrimary = row.id === primary.id ? 1 : 0;
+        if (row.is_primary !== shouldBePrimary) this.store.update(row.id, { is_primary: shouldBePrimary });
+      }
+    }
+  }
+
+  async #buildPreviewsFor(queue, onProgress) {
+    if (!queue.length) return;
+    let bins = null;
+    try { bins = await this.mediaEngine.getBinaries(); } catch { bins = null; }
+    const ffmpeg = bins?.ffmpeg || null;
+
+    await mapWithConcurrency(queue, PREVIEW_CONCURRENCY, async ({ record, realPath, format }) => {
+      let embeddedJpeg = null;
+      if (format === 'raw' && ffmpeg) {
+        try {
+          const stat = await fsp.stat(realPath);
+          if (stat.size <= 512 * 1024 * 1024) {
+            const buffer = await fsp.readFile(realPath);
+            embeddedJpeg = extractEmbeddedJpeg(buffer)?.buffer || null;
+            if (!record.width || !record.height) {
+              const dimensions = embeddedJpeg ? jpegDimensions(embeddedJpeg) : null;
+              if (dimensions) this.store.update(record.id, { width: dimensions.width, height: dimensions.height });
+            }
+          }
+        } catch { embeddedJpeg = null; }
+      }
+      const result = await buildPreviews({
+        ffmpeg,
+        imageId: record.id,
+        imagePath: realPath,
+        format,
+        embeddedJpeg,
+        cacheDir: this.cacheDir
+      });
+      this.store.update(record.id, {
+        thumb_path: result.thumb,
+        preview_path: result.preview,
+        preview_note: result.note
+      });
+      if (onProgress) onProgress({ phase: 'preview' });
+    });
+  }
+
+  /** 连拍聚类：同目录、相邻拍摄时间（默认 1 秒）且同机型，2 张以上成组。 */
+  async clusterBursts({ folderId = null } = {}) {
+    const folderIds = folderId ? this.db.getAllDescendantFolderIds(folderId) : null;
+    const gapSeconds = Number(this.db.getSetting('image_burst_gap_seconds')) || DEFAULT_BURST_GAP_SECONDS;
+    this.store.removeAutoStacks(folderIds);
+
+    const rows = this.store.listAutoStackCandidates({ folderIds });
+    let created = 0;
+    let run = [];
+    const flush = () => {
+      if (run.length >= 2) {
+        const members = run.map(row => row.id);
+        this.store.createStack({
+          folderId: run[0].folder_id,
+          kind: 'burst',
+          source: 'auto',
+          members,
+          startedAt: run[0].captured_at,
+          endedAt: run[run.length - 1].captured_at
+        });
+        created++;
+      }
+      run = [];
+    };
+
+    for (const row of rows) {
+      const previous = run[run.length - 1];
+      const contiguous = previous
+        && previous.folder_id === row.folder_id
+        && (previous.camera_model || '') === (row.camera_model || '')
+        && Math.abs((Date.parse(row.captured_at) - Date.parse(previous.captured_at)) / 1000) <= gapSeconds;
+      if (contiguous && run.length < 30) run.push(row);
+      else { flush(); run = [row]; }
+    }
+    flush();
+    return created;
+  }
+
+  list({ folderId = null, query = '', rating = '', limit = 60, offset = 0, sortBy = 'captured_at', sortDir = 'desc' } = {}) {
+    const folderIds = folderId ? this.db.getAllDescendantFolderIds(folderId) : null;
+    const { rows, total } = this.store.query({
+      folderIds, query, rating, sortBy, sortDir,
+      limit: Math.min(MAX_CARD_SCAN, Math.max(limit * 6, 200)),
+      offset: 0
+    });
+
+    const cards = [];
+    const seen = new Set();
+    for (const row of rows) {
+      const cardKey = row.stack_id || `rendition:${row.rendition_key}`;
+      if (seen.has(cardKey)) continue;
+      seen.add(cardKey);
+      if (row.stack_id) {
+        const members = this.store.listStackMembers(row.stack_id);
+        const memberCards = members.map(member => ({
+          ...this.#toImageDto(member),
+          renditions: this.store.listByRenditionKey(member.rendition_key).map(item => this.#toImageDto(item))
+        }));
+        const cover = memberCards.find(member => member.rating === 'good') || memberCards[0];
+        cards.push({
+          card_id: row.stack_id,
+          kind: 'stack',
+          stack_id: row.stack_id,
+          folder_id: row.folder_id,
+          count: memberCards.length,
+          cover,
+          members: memberCards
+        });
+      } else {
+        const renditions = this.store.listByRenditionKey(row.rendition_key).map(item => this.#toImageDto(item));
+        const cover = renditions.find(item => item.format === 'raw') || renditions[0];
+        cards.push({
+          card_id: `rendition:${row.rendition_key}`,
+          kind: renditions.length > 1 ? 'rendition' : 'single',
+          stack_id: null,
+          folder_id: row.folder_id,
+          count: 1,
+          cover,
+          members: [{
+            ...this.#toImageDto(row),
+            renditions
+          }]
+        });
+      }
+    }
+
+    const page = cards.slice(Math.max(0, offset), Math.max(0, offset) + Math.min(200, Math.max(1, limit)));
+    return { cards: page, total_cards: cards.length, scanned_rows: rows.length, total_rows: total };
+  }
+
+  detail(id) {
+    const row = this.store.get(id);
+    if (!row) return null;
+    const renditions = this.store.listByRenditionKey(row.rendition_key).map(item => this.#toImageDto(item));
+    const stackMembers = row.stack_id
+      ? this.store.listStackMembers(row.stack_id).map(member => ({
+        ...this.#toImageDto(member),
+        renditions: this.store.listByRenditionKey(member.rendition_key).map(item => this.#toImageDto(item))
+      }))
+      : [];
+    return {
+      image: this.#toImageDto(row),
+      renditions,
+      stack: row.stack_id
+        ? {
+          id: row.stack_id,
+          index: Math.max(0, stackMembers.findIndex(member => member.id === row.id)),
+          members: stackMembers
+        }
+        : null
+    };
+  }
+
+  rate({ ids, rating, source = 'manual' }) {
+    if (!RATINGS.has(rating)) throw new Error('无效的标记');
+    const list = Array.isArray(ids) ? ids : [ids];
+    if (!list.length) throw new Error('ids 不能为空');
+    if (list.length > 1000) throw new Error('单次最多标记 1000 张');
+    return { updated: this.store.setRating(list, rating, source) };
+  }
+
+  stackImages({ ids }) {
+    const list = Array.isArray(ids) ? [...new Set(ids)] : [];
+    if (list.length < 2) throw new Error('至少选择两张图片才能堆叠');
+    const rows = list.map(id => this.store.get(id));
+    if (rows.some(row => !row)) throw new Error('图片不存在');
+    const folderIds = new Set(rows.map(row => row.folder_id || ''));
+    if (folderIds.size > 1) throw new Error('只能在同一分类内堆叠');
+    for (const row of rows) if (row.stack_id) this.store.dissolveStack(row.stack_id);
+    const stack = this.store.createStack({
+      folderId: rows[0].folder_id,
+      kind: 'manual',
+      source: 'manual',
+      members: rows.map(row => row.id),
+      startedAt: rows.map(row => row.captured_at).filter(Boolean).sort()[0] || null,
+      endedAt: rows.map(row => row.captured_at).filter(Boolean).sort().reverse()[0] || null
+    });
+    return { stack };
+  }
+
+  dissolveStack(id) {
+    this.store.dissolveStack(id);
+    return { success: true };
+  }
+
+  #folderRoots(folderId) {
+    const roots = [];
+    let current = folderId;
+    for (let depth = 0; depth < 32 && current; depth++) {
+      const folder = this.db.db.prepare('SELECT id, parent_id, source_dir_path FROM folders WHERE id = ?').get(current);
+      if (!folder) break;
+      if (folder.source_dir_path) roots.push(folder.source_dir_path);
+      current = folder.parent_id;
+    }
+    return roots;
+  }
+
+  /**
+   * 删除源文件。必须由用户手动触发并二次确认：confirmText 必须等于删除张数。
+   * 删除前重新校验文件指纹，避免删到被替换的文件。
+   */
+  async deleteOriginals({ ids, mode = 'all', confirmText = '' }) {
+    const list = Array.isArray(ids) ? [...new Set(ids)] : [];
+    if (!list.length) throw new Error('未选择要删除的图片');
+    if (!['all', 'raw', 'jpeg'].includes(mode)) throw new Error('无效的删除模式');
+    if (String(confirmText) !== String(list.length)) throw new Error('确认文本必须等于删除张数');
+
+    const batchId = `del_${crypto.randomBytes(8).toString('hex')}`;
+    const targets = [];
+    for (const id of list) {
+      const row = this.store.get(id);
+      if (!row) continue;
+      if (mode === 'raw' && row.format !== 'raw') continue;
+      if (mode === 'jpeg' && !['jpeg', 'heic'].includes(row.format)) continue;
+      targets.push(row);
+    }
+
+    const deleted = [];
+    const skipped = [];
+    for (const row of targets) {
+      try {
+        const stat = await fsp.stat(row.file_path, { bigint: true });
+        const stored = row.source_identity_json ? JSON.parse(row.source_identity_json) : null;
+        const current = identityFromStat(stat);
+        if (stored && !identityMatches(stored, current, row.file_path)) {
+          skipped.push({ id: row.id, reason: 'SOURCE_CHANGED' });
+          continue;
+        }
+        if (!row.file_path || !path.isAbsolute(row.file_path)) {
+          skipped.push({ id: row.id, reason: 'INVALID_PATH' });
+          continue;
+        }
+        // 路径必须仍位于该分类登记的源目录内，防止路径被篡改后误删他处文件。
+        const roots = this.#folderRoots(row.folder_id);
+        if (roots.length && !roots.some(root => pathKey(row.file_path).startsWith(pathKey(root)))) {
+          skipped.push({ id: row.id, reason: 'PATH_OUTSIDE_FOLDER' });
+          continue;
+        }
+        await fsp.unlink(row.file_path);
+        await dropPreviews({ cacheDir: this.cacheDir, imageId: row.id });
+        this.store.removeRow(row.id);
+        this.store.insertDeleteLog({
+          file_path: row.file_path, file_size: row.file_size, mode, batch_id: batchId,
+          result: 'deleted', note: `${row.format} ${row.file_name}`
+        });
+        deleted.push(row.id);
+        if (row.stack_id) this.store.refreshStack(row.stack_id);
+      } catch (error) {
+        skipped.push({ id: row.id, reason: String(error?.code || error?.message || 'FAILED').slice(0, 60) });
+      }
+    }
+    return { deleted_count: deleted.length, skipped, batch_id: batchId };
+  }
+
+  /** 供删除前预览：返回将被删除的文件与体积。 */
+  deletePreview({ ids, mode = 'all' }) {
+    const list = Array.isArray(ids) ? ids : [];
+    const targets = [];
+    for (const id of list) {
+      const row = this.store.get(id);
+      if (!row) continue;
+      if (mode === 'raw' && row.format !== 'raw') continue;
+      if (mode === 'jpeg' && !['jpeg', 'heic'].includes(row.format)) continue;
+      targets.push({ id: row.id, file_name: row.file_name, file_path: row.file_path, format: row.format, file_size: row.file_size });
+    }
+    return { count: targets.length, total_bytes: targets.reduce((sum, item) => sum + (item.file_size || 0), 0), files: targets };
+  }
+}

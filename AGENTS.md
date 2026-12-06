@@ -6,13 +6,20 @@
 
 ## 一、核心绝对安全红线 (Safety Guardrails)
 
-### 🚨 物理源媒体文件绝对只读 (Zero-Data-Loss Invariant)
-1. **严禁物理删除源文件**：
-   无论是用户点击“移出素材库”、删除分类目录、批量清理素材、还是 Agent 调用任何删除/清空工具，**绝对禁止调用任何物理删除或修改源媒体文件的 API（如 `fs.unlinkSync`, `fs.rmSync`, `fs.promises.unlink` 等）**！
-2. **只读资产原则**：
+### 🚨 物理源媒体文件只读（唯一例外：用户确认的图片删除）(Zero-Data-Loss Invariant)
+1. **视频与音乐源文件绝对只读**：
+   无论是用户点击“移出素材库”、删除分类目录、批量清理素材、还是 Agent 调用任何删除/清空工具，**绝对禁止**对视频、音乐源文件调用任何物理删除或修改 API（如 `fs.unlinkSync`, `fs.rmSync`, `fs.promises.unlink`）。
+2. **图片删除是唯一例外，且必须同时满足全部条件**：
+   - 只允许 `src/host/modules/image/` 的删除流程删除**用户明确选中的图片源文件**；
+   - 必须由用户在界面手动触发，并输入与删除张数完全一致的确认文本（二次确认）；Agent 工具调用也必须原样传入该确认文本；
+   - 删除前必须重新校验 `source_identity`（指纹变化即跳过）与路径归属（文件必须仍位于该分类登记的 `source_dir_path` 内），任一不满足则跳过并在结果中报告；
+   - 每次删除写入 `image_delete_log` 审计（路径、体积、模式、批次、结果）；
+   - 支持“整组 / 仅 RAW / 仅 JPEG/HEIC”三种范围，删除派生缓存但不触碰其他分类的文件。
+3. **AI 只产出建议，永不删除**：AI 选片仅写入 `rating_source='ai'` 的建议标记，任何自动流程都不得调用删除 API。
+4. **只读资产原则**：
    用户的视频、音乐及其他媒体资产可能是耗费巨大成本创作或取得的珍贵源文件。系统中的 `file_path` 字段仅作为引用指针。
-3. **允许清理的范围**：
-   删除操作**仅允许清除 SQLite 数据库中的相关记录**，以及 `.dsh-media-center/cache/` 下由本插件生成的临时衍生缓存（故事板大图 `storyboards/`、分镜关键帧 `keyframes/`、兼容预览 `previews/`、音乐特征 `music-features/`、导出的工程 `exports/`）。
+5. **允许清理的范围**：
+   数据库记录、`.dsh-media-center/cache/` 下由本插件生成的临时衍生缓存（故事板大图 `storyboards/`、分镜关键帧 `keyframes/`、兼容预览 `previews/`、音乐特征 `music-features/`、图片缩略图与预览 `images/`、导出的工程 `exports/`），以及上述第 2 条授权的图片源文件删除。
 
 ### 🛑 Git 提交与版本管理纪律规范 (Strict Commit & Versioning Rules)
 1. **必须验证后方可提交**：

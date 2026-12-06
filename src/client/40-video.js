@@ -1625,6 +1625,10 @@
           h('button', { type: 'button', style: buttonPrimaryStyle, onClick: resumeVideoImport, 'aria-label': '继续上次视频导入' }, '继续导入'),
           h('button', { type: 'button', style: buttonSecondaryStyle, onClick: () => clearPendingImport() }, '忽略')
         ),
+        activeLibrary === 'image' && h(ImageLibraryWorkbench, {
+          isMobile,
+          styles: { inputStyle, buttonPrimaryStyle, buttonSecondaryStyle, modalOverlayStyle, modalCardStyle }
+        }),
         activeLibrary === 'music' && h(MusicLibraryWorkbench, {
               isMobile, mobileTab, setMobileTab, isDraggingRef,
               layout: { bodyStyle, leftColStyle, midColStyle, rightColStyle },

@@ -5,7 +5,7 @@
  * 并通过 PRAGMA user_version 记录结构版本，避免继续在业务类里散落 ALTER TABLE。
  * 函数可重复执行：每次启动都会补建缺失表与缺失列。
  */
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 export function applySchema(db) {
     db.exec('PRAGMA foreign_keys = ON;');
@@ -161,6 +161,7 @@ export function applySchema(db) {
   ensureMusicCatalogSchema(db);
   ensureMusicAnalysisSchema(db);
   ensureProjectSchema(db);
+  ensureImageSchema(db);
 
   db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`);
 }
@@ -183,4 +184,85 @@ export function ensureMusicAnalysisSchema(db) {
 /** 剪辑项目（Agent 编排结果，按 revision 乐观锁）。 */
 export function ensureProjectSchema(db) {
   db.exec(`CREATE TABLE IF NOT EXISTS editing_projects (       id TEXT PRIMARY KEY, revision INTEGER NOT NULL, title TEXT NOT NULL,       project_json TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL     )`);
+}
+
+/** 图片库：物理文件、连拍堆叠、AI 选片审计与删除审计。 */
+export function ensureImageSchema(db) {
+  db.exec(`CREATE TABLE IF NOT EXISTS image_stacks (
+      id TEXT PRIMARY KEY,
+      folder_id TEXT REFERENCES folders(id) ON DELETE SET NULL,
+      kind TEXT NOT NULL CHECK(kind IN ('burst','manual')),
+      source TEXT NOT NULL CHECK(source IN ('auto','manual')),
+      cover_image_id TEXT,
+      member_count INTEGER NOT NULL DEFAULT 0,
+      capture_started_at TEXT,
+      capture_ended_at TEXT,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_image_stacks_folder ON image_stacks(folder_id, created_at DESC);
+
+    CREATE TABLE IF NOT EXISTS images (
+      id TEXT PRIMARY KEY,
+      folder_id TEXT REFERENCES folders(id) ON DELETE SET NULL,
+      rendition_key TEXT NOT NULL,
+      stack_id TEXT REFERENCES image_stacks(id) ON DELETE SET NULL,
+      file_name TEXT NOT NULL,
+      file_path TEXT NOT NULL UNIQUE,
+      format TEXT NOT NULL CHECK(format IN ('raw','jpeg','heic','tiff','png','other')),
+      is_primary INTEGER NOT NULL DEFAULT 0,
+      source_identity_json TEXT,
+      file_size INTEGER DEFAULT 0,
+      width INTEGER DEFAULT 0,
+      height INTEGER DEFAULT 0,
+      orientation INTEGER DEFAULT 1,
+      captured_at TEXT,
+      captured_at_source TEXT,
+      camera_make TEXT,
+      camera_model TEXT,
+      lens TEXT,
+      iso INTEGER,
+      aperture REAL,
+      shutter_text TEXT,
+      focal_length REAL,
+      rating TEXT NOT NULL DEFAULT 'unrated' CHECK(rating IN ('unrated','good','normal','rejected')),
+      rating_source TEXT NOT NULL DEFAULT 'manual' CHECK(rating_source IN ('manual','ai')),
+      ai_score REAL,
+      ai_verdict TEXT,
+      ai_reasons_json TEXT,
+      ai_run_id TEXT,
+      thumb_path TEXT,
+      preview_path TEXT,
+      preview_note TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_images_folder ON images(folder_id, captured_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_images_stack ON images(stack_id);
+    CREATE INDEX IF NOT EXISTS idx_images_rendition ON images(rendition_key);
+    CREATE INDEX IF NOT EXISTS idx_images_rating ON images(rating, rating_source);
+
+    CREATE TABLE IF NOT EXISTS image_ai_runs (
+      id TEXT PRIMARY KEY,
+      scope_json TEXT NOT NULL,
+      provider TEXT,
+      model TEXT,
+      image_count INTEGER NOT NULL DEFAULT 0,
+      prompt_tokens INTEGER NOT NULL DEFAULT 0,
+      completion_tokens INTEGER NOT NULL DEFAULT 0,
+      latency_ms INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL,
+      error TEXT,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS image_delete_log (
+      id TEXT PRIMARY KEY,
+      file_path TEXT NOT NULL,
+      file_size INTEGER,
+      mode TEXT NOT NULL,
+      batch_id TEXT,
+      result TEXT NOT NULL,
+      note TEXT,
+      created_at TEXT NOT NULL
+    );`);
 }

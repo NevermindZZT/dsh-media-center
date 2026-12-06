@@ -279,6 +279,15 @@ window.__ModuleLoader__.load({
         h('path', { d: 'M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7' }),
         h('path', { d: 'M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z' })
       ),
+      image: (props) => h('svg', {
+        width: props?.size || 14, height: props?.size || 14, viewBox: '0 0 24 24', fill: 'none',
+        stroke: props?.color || 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round',
+        style: { display: 'inline-block', verticalAlign: 'middle', flexShrink: 0 }
+      },
+        h('rect', { x: 3, y: 3, width: 18, height: 18, rx: 2 }),
+        h('circle', { cx: 8.5, cy: 8.5, r: 1.5 }),
+        h('path', { d: 'M21 15l-5-5L5 21' })
+      ),
       grid: (props) => h('svg', {
         width: props?.size || 14, height: props?.size || 14, viewBox: '0 0 24 24', fill: 'none',
         stroke: props?.color || 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round',
@@ -387,6 +396,7 @@ window.__ModuleLoader__.load({
     const LIBRARY_TABS = [
       // Keep this registry data-driven so a future image library can join the same centered tab bar.
       { id: 'video', label: '视频库', shortLabel: '视频', icon: 'clapperboard' },
+      { id: 'image', label: '图片库', shortLabel: '图片', icon: 'image' },
       { id: 'music', label: '音乐库', shortLabel: '音乐', icon: 'music' },
       { id: 'projects', label: '项目库', shortLabel: '项目', icon: 'film' }
     ];
