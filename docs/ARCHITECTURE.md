@@ -165,7 +165,7 @@ export function createMusicModule(ctx) {
 并用 `PRAGMA user_version` 记录结构版本。基础表（设置、目录、视频、分镜、音频、检索索引）
 与模块专属表（音乐目录、音乐分析档案、剪辑项目）都在 `schema.js` 中以幂等函数创建；
 模块 store 构造时调用对应的 `ensure*Schema(db)`，因此单独构造 store 的测试依然自洽。
-当前结构版本为 3（新增图片库的四张表）。
+当前结构版本为 4（图片库四张表 + EXIF 扩展列）。
 
 ### 3.4 客户端源码与 bundle
 
@@ -202,7 +202,7 @@ DSH 的 client 是"一个包一个 bundle"，运行时无法 `require` 相对源
 
 数据库启用 `PRAGMA foreign_keys = ON;` 保障级联关系一致性。
 所有表的建表与列迁移统一由 `src/host/db/schema.js` 的 `applySchema(db)` 创建，函数幂等，并用
-`PRAGMA user_version` 记录结构版本（当前为 3）；`database.js` 只负责连接与迁移编排。
+`PRAGMA user_version` 记录结构版本（当前为 4）；`database.js` 只负责连接与迁移编排。
 音乐目录、音乐分析档案、剪辑项目这类模块专属表同样在 `schema.js` 中定义，模块 store 构造时
 调用 `ensureMusicCatalogSchema` / `ensureMusicAnalysisSchema` / `ensureProjectSchema`，
 既保证单独构造 store 的测试自洽，也把"哪些表属于哪个功能"集中在一处。
@@ -618,7 +618,7 @@ Host 端在 `/api/media-center` 前缀下注册以下 HTTP 接口。路径按功
 | `GET` | `/images` | 以卡片为单位列出图片（堆叠 / RAW+JPEG 组各算一张），支持分类、标记与文件名筛选 |
 | `POST` | `/images/import` | 导入目录并镜像子目录；同一按快门的 RAW+JPEG 归为一张，按 1 秒阈值自动堆叠连拍 |
 | `POST` | `/images/stacks/recompute` | 重新识别连拍（保留手动堆叠） |
-| `GET` | `/images/:id` | 单张详情：所在堆叠、同组格式（RAW/JPEG/HEIC）与元数据 |
+| `GET` | `/images/:id` | 单张详情：所在堆叠、同组格式（RAW/JPEG/HEIC）与 EXIF 元数据（时间、相机、镜头、光圈、快门、ISO、焦距、曝光补偿、白平衡、GPS） |
 | `GET` | `/images/:id/thumb` | `/images/:id/preview` | 缩略图与预览（RAW 用内嵌 JPEG 生成，HEIC 依赖 ffmpeg 的 libheif） |
 | `PUT` | `POST` | `/images/:id` | `/images/ratings` | 单张或批量标记：好片 / 普通 / 废片 / 未标记 |
 | `POST` | `/images/ai-cull` | AI 选片：视觉模型给出建议标记（`rating_source='ai'`），不删除任何文件 |

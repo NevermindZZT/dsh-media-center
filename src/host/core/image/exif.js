@@ -22,7 +22,20 @@ const TAG = {
   ExposureTime: 0x829a,
   FNumber: 0x829d,
   FocalLength: 0x920a,
-  LensModel: 0xa434
+  LensModel: 0xa434,
+  ExposureBias: 0x9204,
+  Flash: 0x9209,
+  MeteringMode: 0x9207,
+  WhiteBalance: 0xa403,
+  FocalLength35: 0xa405,
+  ExposureProgram: 0x8822,
+  GpsIFD: 0x8825,
+  GpsLatRef: 0x0001,
+  GpsLat: 0x0002,
+  GpsLonRef: 0x0003,
+  GpsLon: 0x0004,
+  GpsAltRef: 0x0005,
+  GpsAlt: 0x0006
 };
 
 const TYPE_SIZES = { 1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 7: 1, 9: 4, 10: 8 };
@@ -55,9 +68,12 @@ function readValue(buffer, little, entry) {
     case 1:
     case 7: return count === 1 ? buffer[start] : buffer.subarray(start, start + total);
     case 5: {
-      const num = read.u32(start);
-      const den = read.u32(start + 4);
-      return den ? num / den : null;
+      const rationals = Array.from({ length: count }, (_, i) => {
+        const num = read.u32(start + i * 8);
+        const den = read.u32(start + i * 8 + 4);
+        return den ? num / den : null;
+      });
+      return count === 1 ? rationals[0] : rationals;
     }
     case 9: return count === 1 ? read.i32(start) : null;
     case 10: {
@@ -98,6 +114,9 @@ export function parseExif(buffer) {
     captured_at: null, captured_at_source: 'unknown',
     camera_make: null, camera_model: null, lens: null,
     iso: null, aperture: null, shutter_text: null, focal_length: null,
+    focal_length_35mm: null, exposure_bias: null, flash: null, white_balance: null,
+    metering_mode: null, exposure_program: null,
+    gps_lat: null, gps_lon: null, gps_alt: null,
     orientation: 1, width: null, height: null
   };
   if (!buffer || buffer.length < 16) return empty;
@@ -148,6 +167,7 @@ export function parseExif(buffer) {
     const ifd0Offset = read.u32(4);
     readIfd(buffer, little, ifd0Offset, tags);
     if (typeof tags[TAG.ExifIFD] === 'number') readIfd(buffer, little, tags[TAG.ExifIFD], tags);
+    if (typeof tags[TAG.GpsIFD] === 'number') readIfd(buffer, little, tags[TAG.GpsIFD], tags);
   } catch {
     return empty;
   }
@@ -175,6 +195,24 @@ export function parseExif(buffer) {
     shutterText = exposure >= 1 ? `${exposure}s` : `1/${Math.round(1 / exposure)}s`;
   }
 
+  const gps = (() => {
+    const latitude = tags[TAG.GpsLat];
+    const longitude = tags[TAG.GpsLon];
+    if (!Array.isArray(latitude) || !Array.isArray(longitude) || latitude.length < 3 || longitude.length < 3) return null;
+    const toDecimal = (parts, ref) => {
+      const [degree = 0, minute = 0, second = 0] = parts.map(value => (typeof value === 'number' ? value : 0));
+      const decimal = degree + minute / 60 + second / 3600;
+      return ref === 'S' || ref === 'W' ? -decimal : decimal;
+    };
+    const altitude = tags[TAG.GpsAlt];
+    const altitudeRef = tags[TAG.GpsAltRef];
+    return {
+      lat: Number(toDecimal(latitude, asText(tags[TAG.GpsLatRef])).toFixed(6)),
+      lon: Number(toDecimal(longitude, asText(tags[TAG.GpsLonRef])).toFixed(6)),
+      alt: typeof altitude === 'number' ? Number(((altitudeRef === 1 ? -altitude : altitude) || 0).toFixed(1)) : null
+    };
+  })();
+
   return {
     captured_at: captured,
     captured_at_source: source,
@@ -185,6 +223,15 @@ export function parseExif(buffer) {
     aperture: asNumber(tags[TAG.FNumber]),
     shutter_text: shutterText,
     focal_length: asNumber(tags[TAG.FocalLength]),
+    focal_length_35mm: asNumber(tags[TAG.FocalLength35]),
+    exposure_bias: asNumber(tags[TAG.ExposureBias]),
+    flash: asNumber(tags[TAG.Flash]),
+    white_balance: asNumber(tags[TAG.WhiteBalance]),
+    metering_mode: asNumber(tags[TAG.MeteringMode]),
+    exposure_program: asNumber(tags[TAG.ExposureProgram]),
+    gps_lat: gps ? gps.lat : null,
+    gps_lon: gps ? gps.lon : null,
+    gps_alt: gps ? gps.alt : null,
     orientation: asNumber(tags[TAG.Orientation]) || 1,
     width: asNumber(tags[TAG.ImageWidth]),
     height: asNumber(tags[TAG.ImageLength])

@@ -14,7 +14,8 @@ const COLUMNS = [
   'id', 'folder_id', 'rendition_key', 'stack_id', 'file_name', 'file_path', 'format', 'is_primary',
   'source_identity_json', 'file_size', 'width', 'height', 'orientation',
   'captured_at', 'captured_at_source', 'camera_make', 'camera_model', 'lens',
-  'iso', 'aperture', 'shutter_text', 'focal_length',
+  'iso', 'aperture', 'shutter_text', 'focal_length', 'focal_length_35mm', 'exposure_bias',
+  'flash', 'white_balance', 'metering_mode', 'exposure_program', 'gps_lat', 'gps_lon', 'gps_alt',
   'rating', 'rating_source', 'ai_score', 'ai_verdict', 'ai_reasons_json', 'ai_run_id',
   'thumb_path', 'preview_path', 'preview_note', 'created_at', 'updated_at'
 ];

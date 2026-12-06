@@ -20,6 +20,7 @@ function ImageLibraryWorkbench({ isMobile, styles }) {
   const [deleteDialog, setDeleteDialog] = useState(null);
   const [deleteConfirm, setDeleteConfirm] = useState('');
   const [deleteMode, setDeleteMode] = useState('all');
+  const [lightbox, setLightbox] = useState(false);
 
   const call = (url, options) => requestJSON(url, { ...options, label: '图片库' });
 
@@ -162,6 +163,27 @@ function ImageLibraryWorkbench({ isMobile, styles }) {
       await loadImages();
     } catch (e) { setError(e.message); }
   };
+
+  const dissolveStack = async () => {
+    if (!detail || !detail.stack) return;
+    try {
+      await call('/api/media-center/image-stacks/' + detail.stack.id, { method: 'DELETE' });
+      setNotice('已取消堆叠');
+      await loadImages();
+      await openDetail(activeImage ? activeImage.id : detail.image.id);
+    } catch (e) { setError(e.message); }
+  };
+
+  useEffect(() => {
+    const onKey = (event) => {
+      if (event.key === 'Escape') { setLightbox(false); return; }
+      if (!lightbox) return;
+      if (event.key === 'ArrowLeft') navigateStack(-1);
+      if (event.key === 'ArrowRight') navigateStack(1);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
 
   const ratingColor = rating => ({ good: '#16a34a', normal: '#64748b', rejected: '#dc2626' }[rating] || 'transparent');
 
@@ -320,6 +342,8 @@ function ImageLibraryWorkbench({ isMobile, styles }) {
           `${stackIndex + 1}/${detail.stack.members.length}`),
         detail.stack && h('button', { style: buttonSecondaryStyle, onClick: () => navigateStack(-1) }, '‹'),
         detail.stack && h('button', { style: buttonSecondaryStyle, onClick: () => navigateStack(1) }, '›'),
+        detail.stack && h('button', { style: buttonSecondaryStyle, onClick: dissolveStack }, '取消堆叠'),
+        h('button', { style: buttonSecondaryStyle, onClick: () => setLightbox(true) }, '大图'),
         h('button', { style: buttonSecondaryStyle, onClick: () => setDetail(null) }, '关闭')
       ),
       h('div', {
@@ -328,7 +352,8 @@ function ImageLibraryWorkbench({ isMobile, styles }) {
         activeImage?.preview_url
           ? h('img', {
             src: activeImage.preview_url, alt: activeImage.file_name,
-            style: { maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }
+            onClick: () => setLightbox(true),
+            style: { maxWidth: '100%', maxHeight: '100%', objectFit: 'contain', cursor: 'zoom-in' }
           })
           : h('div', { style: { fontSize: 12, color: 'var(--dsw-alias-label-secondary)', textAlign: 'center' } },
             activeImage?.preview_note === 'heic_unsupported' ? '当前 ffmpeg 不支持 HEIC 预览，可查看同组 JPEG' : '暂无预览')
@@ -358,7 +383,55 @@ function ImageLibraryWorkbench({ isMobile, styles }) {
             [activeImage.iso ? `ISO ${activeImage.iso}` : null, activeImage.aperture ? `f/${activeImage.aperture}` : null, activeImage.shutter_text, activeImage.focal_length ? `${Math.round(activeImage.focal_length)}mm` : null].filter(Boolean).join(' · ') || null,
             activeImage.width && activeImage.height ? `${activeImage.width}×${activeImage.height}` : null
           ].filter(Boolean).map(line => h('div', { key: line }, line))
-        )
+        ),
+        (() => {
+          const rows = activeImage ? [
+            ['文件名', activeImage.file_name],
+            ['格式', activeImage.format ? activeImage.format.toUpperCase() : null],
+            ['尺寸', activeImage.width && activeImage.height ? activeImage.width + ' × ' + activeImage.height : null],
+            ['文件大小', activeImage.file_size ? (activeImage.file_size / 1048576).toFixed(2) + ' MB' : null],
+            ['拍摄时间', activeImage.captured_at ? activeImage.captured_at.replace('T', ' ') : null],
+            ['相机', [activeImage.camera_make, activeImage.camera_model].filter(Boolean).join(' ')],
+            ['镜头', activeImage.lens],
+            ['光圈', activeImage.aperture ? 'f/' + activeImage.aperture : null],
+            ['快门', activeImage.shutter_text],
+            ['ISO', activeImage.iso],
+            ['焦距', activeImage.focal_length ? Math.round(activeImage.focal_length) + ' mm' : null],
+            ['等效焦距', activeImage.focal_length_35mm ? activeImage.focal_length_35mm + ' mm' : null],
+            ['曝光补偿', activeImage.exposure_bias != null ? (activeImage.exposure_bias > 0 ? '+' : '') + activeImage.exposure_bias.toFixed(1) + ' EV' : null],
+            ['闪光灯', activeImage.flash == null ? null : (activeImage.flash & 1 ? '已闪光' : '未闪光')],
+            ['白平衡', activeImage.white_balance == null ? null : (activeImage.white_balance === 0 ? '自动' : '手动')],
+            ['GPS', activeImage.gps_lat != null && activeImage.gps_lon != null ? activeImage.gps_lat + ', ' + activeImage.gps_lon : null],
+            ['路径', activeImage.file_path]
+          ].filter(row => row[1] !== null && row[1] !== undefined && row[1] !== '') : [];
+          if (!rows.length) return null;
+          return h('details', { style: { fontSize: 11, color: 'var(--dsw-alias-label-secondary)', borderTop: '1px solid var(--dsw-alias-border-l1)', paddingTop: 6 } },
+            h('summary', { style: { cursor: 'pointer', color: 'var(--dsw-alias-label-primary)', fontSize: 12 } }, 'EXIF 与文件信息'),
+            h('div', { style: { marginTop: 6, display: 'grid', gridTemplateColumns: '76px 1fr', rowGap: 3, columnGap: 8 } },
+              rows.flatMap(([label, value]) => [
+                h('span', { key: label + '-l', style: { opacity: 0.75 } }, label),
+                h('span', { key: label + '-v', style: { wordBreak: 'break-all' } }, String(value))
+              ])
+            )
+          );
+        })()
+      )
+    ),
+
+    lightbox && activeImage && h('div', {
+      style: { position: 'fixed', inset: 0, zIndex: 3000, backgroundColor: 'rgba(0,0,0,0.94)', display: 'flex', flexDirection: 'column' }
+    },
+      h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', color: '#fff', fontSize: 12 } },
+        h('span', { style: { flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, activeImage.file_name),
+        detail && detail.stack ? h('span', null, (stackIndex + 1) + '/' + detail.stack.members.length) : null,
+        detail && detail.stack ? h('button', { style: buttonSecondaryStyle, onClick: () => navigateStack(-1) }, '‹') : null,
+        detail && detail.stack ? h('button', { style: buttonSecondaryStyle, onClick: () => navigateStack(1) }, '›') : null,
+        h('button', { style: buttonSecondaryStyle, onClick: () => setLightbox(false) }, '关闭')
+      ),
+      h('div', { style: { flex: 1, minHeight: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 12 } },
+        activeImage.preview_url
+          ? h('img', { src: activeImage.preview_url, alt: activeImage.file_name, style: { maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' } })
+          : h('div', { style: { color: '#fff', fontSize: 13 } }, '暂无预览')
       )
     ),
 

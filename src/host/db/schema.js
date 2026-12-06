@@ -5,7 +5,7 @@
  * 并通过 PRAGMA user_version 记录结构版本，避免继续在业务类里散落 ALTER TABLE。
  * 函数可重复执行：每次启动都会补建缺失表与缺失列。
  */
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 
 export function applySchema(db) {
     db.exec('PRAGMA foreign_keys = ON;');
@@ -224,6 +224,15 @@ export function ensureImageSchema(db) {
       aperture REAL,
       shutter_text TEXT,
       focal_length REAL,
+      focal_length_35mm INTEGER,
+      exposure_bias REAL,
+      flash INTEGER,
+      white_balance INTEGER,
+      metering_mode INTEGER,
+      exposure_program INTEGER,
+      gps_lat REAL,
+      gps_lon REAL,
+      gps_alt REAL,
       rating TEXT NOT NULL DEFAULT 'unrated' CHECK(rating IN ('unrated','good','normal','rejected')),
       rating_source TEXT NOT NULL DEFAULT 'manual' CHECK(rating_source IN ('manual','ai')),
       ai_score REAL,
@@ -265,4 +274,14 @@ export function ensureImageSchema(db) {
       note TEXT,
       created_at TEXT NOT NULL
     );`);
+
+  // 结构升级：为既有库补列（SQLite 没有 IF NOT EXISTS ADD COLUMN）
+  const columns = new Set(db.prepare('PRAGMA table_info(images)').all().map(row => row.name));
+  for (const [name, type] of [
+    ['focal_length_35mm', 'INTEGER'], ['exposure_bias', 'REAL'], ['flash', 'INTEGER'],
+    ['white_balance', 'INTEGER'], ['metering_mode', 'INTEGER'], ['exposure_program', 'INTEGER'],
+    ['gps_lat', 'REAL'], ['gps_lon', 'REAL'], ['gps_alt', 'REAL']
+  ]) {
+    if (!columns.has(name)) db.exec(`ALTER TABLE images ADD COLUMN ${name} ${type}`);
+  }
 }

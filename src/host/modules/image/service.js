@@ -78,6 +78,19 @@ export class ImageService {
       aperture: row.aperture,
       shutter_text: row.shutter_text,
       focal_length: row.focal_length,
+      focal_length_35mm: row.focal_length_35mm,
+      exposure_bias: row.exposure_bias,
+      flash: row.flash,
+      white_balance: row.white_balance,
+      metering_mode: row.metering_mode,
+      exposure_program: row.exposure_program,
+      gps_lat: row.gps_lat,
+      gps_lon: row.gps_lon,
+      gps_alt: row.gps_alt,
+      file_size: row.file_size,
+      file_path: row.file_path,
+      camera_make: row.camera_make,
+      captured_at_source: row.captured_at_source,
       preview_note: row.preview_note,
       thumb_url: row.thumb_path ? this.#thumbUrl(row.id) : null,
       preview_url: row.preview_path ? this.#previewUrl(row.id) : null,
@@ -168,7 +181,16 @@ export class ImageService {
           iso: exif.iso,
           aperture: exif.aperture,
           shutter_text: exif.shutter_text,
-          focal_length: exif.focal_length
+          focal_length: exif.focal_length,
+          focal_length_35mm: exif.focal_length_35mm,
+          exposure_bias: exif.exposure_bias,
+          flash: exif.flash,
+          white_balance: exif.white_balance,
+          metering_mode: exif.metering_mode,
+          exposure_program: exif.exposure_program,
+          gps_lat: exif.gps_lat,
+          gps_lon: exif.gps_lon,
+          gps_alt: exif.gps_alt
         };
         this.store.insert(record);
         imported++;
