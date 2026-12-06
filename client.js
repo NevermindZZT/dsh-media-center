@@ -593,6 +593,45 @@ window.__ModuleLoader__.load({
       ));
     }
 
+    // 目录树/卡片共用的弹出菜单样式（视频库与图片库共用）
+    const buttonGhostStyle = {
+      padding: '4px 6px',
+      fontSize: '12px',
+      backgroundColor: 'transparent',
+      border: 'none',
+      color: 'var(--dsw-alias-label-secondary)',
+      borderRadius: '4px',
+      cursor: 'pointer',
+      display: 'inline-flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      flexShrink: 0
+    };
+
+    const contextMenuStyle = {
+      position: 'absolute',
+      backgroundColor: 'var(--dsw-alias-bg-layer-1)',
+      border: '1px solid var(--dsw-alias-border-l2)',
+      borderRadius: '6px',
+      boxShadow: '0 8px 24px rgba(0,0,0,0.3)',
+      zIndex: 1000,
+      minWidth: '150px',
+      display: 'flex',
+      flexDirection: 'column',
+      padding: '4px 0',
+      overflow: 'hidden'
+    };
+
+    const contextMenuItemStyle = {
+      padding: '7px 12px',
+      fontSize: '12px',
+      cursor: 'pointer',
+      display: 'flex',
+      alignItems: 'center',
+      gap: '8px',
+      color: 'var(--dsw-alias-label-primary)',
+      backgroundColor: 'transparent'
+    };
 // music — 音乐库工作台：目录、详情、时间轴与频谱
     function MusicLibraryWorkbench({ isMobile, mobileTab, setMobileTab, layout, styles, onResizeStart, isDraggingRef }) {
       const [items,setItems]=useState([]);
@@ -2679,20 +2718,6 @@ window.__ModuleLoader__.load({
         flexShrink: 0
       };
 
-      const buttonGhostStyle = {
-        padding: '4px 6px',
-        fontSize: '12px',
-        backgroundColor: 'transparent',
-        border: 'none',
-        color: 'var(--dsw-alias-label-secondary)',
-        borderRadius: '4px',
-        cursor: 'pointer',
-        display: 'inline-flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        flexShrink: 0
-      };
-
       const buttonDangerStyle = {
         padding: '5px 10px',
         fontSize: '12px',
@@ -2801,31 +2826,6 @@ window.__ModuleLoader__.load({
         flexDirection: 'column',
         gap: '12px',
         overflow: 'hidden'
-      };
-
-      const contextMenuStyle = {
-        position: 'absolute',
-        backgroundColor: 'var(--dsw-alias-bg-layer-1)',
-        border: '1px solid var(--dsw-alias-border-l2)',
-        borderRadius: '6px',
-        boxShadow: '0 8px 24px rgba(0,0,0,0.3)',
-        zIndex: 1000,
-        minWidth: '150px',
-        display: 'flex',
-        flexDirection: 'column',
-        padding: '4px 0',
-        overflow: 'hidden'
-      };
-
-      const contextMenuItemStyle = {
-        padding: '7px 12px',
-        fontSize: '12px',
-        cursor: 'pointer',
-        display: 'flex',
-        alignItems: 'center',
-        gap: '8px',
-        color: 'var(--dsw-alias-label-primary)',
-        backgroundColor: 'transparent'
       };
 
       // Checkbox helper
@@ -4960,6 +4960,7 @@ function ImageLibraryWorkbench({ isMobile, styles }) {
   const [deleteMode, setDeleteMode] = useState('all');
   const [lightbox, setLightbox] = useState(false);
   const [menuFolderId, setMenuFolderId] = useState(null);
+  const [collapsedFolderIds, setCollapsedFolderIds] = useState(new Set());
   const [folderDialog, setFolderDialog] = useState(null);
 
   const openFolderDialog = (mode, node) => {
@@ -4993,10 +4994,12 @@ function ImageLibraryWorkbench({ isMobile, styles }) {
     } catch (e) { setError(e.message); }
   };
 
-  const menuItem = (label, onClick, color) => h('button', {
-    style: { textAlign: 'left', border: 'none', background: 'transparent', cursor: 'pointer', padding: '6px 8px', fontSize: 12, borderRadius: 4, color: color || 'var(--dsw-alias-label-primary)' },
-    onClick: (event) => { event.stopPropagation(); setMenuFolderId(null); onClick(); }
-  }, label);
+  const folderMenuItem = (label, icon, onClick, danger = false) => h('div', {
+    style: { ...contextMenuItemStyle, ...(danger ? { color: '#ef4444' } : {}) },
+    onMouseEnter: event => { event.currentTarget.style.backgroundColor = danger ? 'rgba(239,68,68,0.1)' : 'var(--dsw-alias-bg-layer-2)'; },
+    onMouseLeave: event => { event.currentTarget.style.backgroundColor = 'transparent'; },
+    onClick: () => { setMenuFolderId(null); onClick(); }
+  }, icon, label);
 
   const call = (url, options) => requestJSON(url, { ...options, label: '图片库' });
 
@@ -5022,6 +5025,12 @@ function ImageLibraryWorkbench({ isMobile, styles }) {
     } catch (e) { setError(e.message); }
     finally { setLoading(false); }
   };
+
+  useEffect(() => {
+    const closeMenus = () => setMenuFolderId(null);
+    window.addEventListener('click', closeMenus);
+    return () => window.removeEventListener('click', closeMenus);
+  }, []);
 
   useEffect(() => { loadFolders(); }, []);
   useEffect(() => { loadImages(); setSelectedIds(new Set()); }, [selectedFolderId, ratingFilter]);
@@ -5166,35 +5175,66 @@ function ImageLibraryWorkbench({ isMobile, styles }) {
 
   const ratingColor = rating => ({ good: '#16a34a', normal: '#64748b', rejected: '#dc2626' }[rating] || 'transparent');
 
-  const renderTree = (nodes, depth = 0) => (nodes || []).map(node => h(React.Fragment, { key: node.id },
-    h('div', { style: { position: 'relative' } },
+  const renderFolderNode = (node, depth = 0) => {
+    const isSelected = selectedFolderId === node.id;
+    const isMenuOpen = menuFolderId === node.id;
+    const hasChildren = node.children && node.children.length > 0;
+    const isCollapsed = collapsedFolderIds.has(node.id);
+
+    return h('div', { key: node.id, style: { position: 'relative' } },
       h('div', {
         style: {
-          padding: '5px 6px 5px 10px', paddingLeft: 10 + depth * 14, cursor: 'pointer', borderRadius: 5, margin: '2px 4px',
-          fontSize: 12.5, display: 'flex', alignItems: 'center', gap: 6,
-          backgroundColor: selectedFolderId === node.id ? 'var(--dsw-alias-bg-layer-2)' : 'transparent',
-          color: 'var(--dsw-alias-label-primary)'
+          padding: '7px 6px 7px ' + (6 + depth * 12) + 'px',
+          cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+          backgroundColor: isSelected ? 'rgba(37,99,235,0.12)' : 'transparent',
+          color: isSelected ? '#2563eb' : 'var(--dsw-alias-label-primary)',
+          borderRadius: 5, margin: '2px 4px', fontSize: 13, transition: 'background 0.15s ease'
         },
         onClick: () => setSelectedFolderId(node.id)
       },
-        Icon.folder({ size: 13 }),
-        h('span', { style: { flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, node.name),
-        h('span', { style: { color: 'var(--dsw-alias-label-secondary)', fontSize: 11 } }, node.imageCount || 0),
-        h('button', {
-          style: { border: 'none', background: 'transparent', cursor: 'pointer', color: 'var(--dsw-alias-label-secondary)', padding: '0 2px', fontSize: 13, lineHeight: 1 },
-          onClick: (event) => { event.stopPropagation(); setMenuFolderId(menuFolderId === node.id ? null : node.id); }
-        }, '···')
+        h('div', { style: { display: 'flex', alignItems: 'center', gap: 4, flex: 1, minWidth: 0, overflow: 'hidden' } },
+          hasChildren
+            ? h('button', {
+                title: isCollapsed ? '展开子目录' : '折叠子目录',
+                onClick: event => {
+                  event.stopPropagation();
+                  setCollapsedFolderIds(prev => {
+                    const next = new Set(prev);
+                    if (next.has(node.id)) next.delete(node.id); else next.add(node.id);
+                    return next;
+                  });
+                },
+                style: { background: 'none', border: 'none', padding: 2, cursor: 'pointer', color: 'var(--dsw-alias-label-secondary)', display: 'flex', alignItems: 'center', flexShrink: 0 }
+              }, isCollapsed ? Icon.chevronRight({ size: 11 }) : Icon.chevronDown({ size: 11 }))
+            : h('span', { style: { width: 15, flexShrink: 0 } }),
+          h('span', { style: { flexShrink: 0, display: 'inline-flex', alignItems: 'center' } },
+            Icon.folder({ size: 14, color: isSelected ? '#2563eb' : '#3b82f6' })),
+          h('span', { title: node.name, style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: isSelected ? 600 : 400, flex: 1 } }, node.name)
+        ),
+        h('div', { style: { display: 'flex', alignItems: 'center', gap: 3, flexShrink: 0 } },
+          h('span', { style: { fontSize: 11, padding: '1px 5px', borderRadius: 10, backgroundColor: 'var(--dsw-alias-bg-layer-2)', color: 'var(--dsw-alias-label-secondary)' } }, node.imageCount || 0),
+          h('button', {
+            title: '分类操作',
+            onClick: event => { event.stopPropagation(); setMenuFolderId(isMenuOpen ? null : node.id); },
+            style: { ...buttonGhostStyle, padding: '2px 4px' }
+          }, Icon.moreVertical({ size: 13 }))
+        )
       ),
-      menuFolderId === node.id && h('div', {
-        style: { position: 'absolute', right: 6, top: '100%', zIndex: 30, minWidth: 120, display: 'flex', flexDirection: 'column', backgroundColor: 'var(--dsw-alias-bg-layer-1)', border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 6, boxShadow: '0 6px 18px rgba(0,0,0,0.18)', padding: 4 }
+
+      isMenuOpen && h('div', {
+        style: { ...contextMenuStyle, top: 28, right: 10 },
+        onClick: event => event.stopPropagation()
       },
-        menuItem('新建子分类', () => openFolderDialog('create', node)),
-        menuItem('重命名', () => openFolderDialog('rename', node)),
-        menuItem('删除分类', () => deleteFolder(node), '#dc2626')
-      )
-    ),
-    node.children?.length ? renderTree(node.children, depth + 1) : null
-  ));
+        folderMenuItem('重命名分类', Icon.edit({ size: 12 }), () => openFolderDialog('rename', node)),
+        folderMenuItem('新建子分类', Icon.plus({ size: 12 }), () => openFolderDialog('create', node)),
+        folderMenuItem('删除分类', Icon.trash({ size: 12, color: '#ef4444' }), () => deleteFolder(node), true)
+      ),
+
+      hasChildren && !isCollapsed && h('div', null, node.children.map(child => renderFolderNode(child, depth + 1)))
+    );
+  };
+
+  const renderTree = nodes => (nodes || []).map(node => renderFolderNode(node, 0));
 
   const cardStyle = {
     border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 8, overflow: 'hidden',

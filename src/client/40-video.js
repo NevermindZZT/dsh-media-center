@@ -1239,20 +1239,6 @@
         flexShrink: 0
       };
 
-      const buttonGhostStyle = {
-        padding: '4px 6px',
-        fontSize: '12px',
-        backgroundColor: 'transparent',
-        border: 'none',
-        color: 'var(--dsw-alias-label-secondary)',
-        borderRadius: '4px',
-        cursor: 'pointer',
-        display: 'inline-flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        flexShrink: 0
-      };
-
       const buttonDangerStyle = {
         padding: '5px 10px',
         fontSize: '12px',
@@ -1361,31 +1347,6 @@
         flexDirection: 'column',
         gap: '12px',
         overflow: 'hidden'
-      };
-
-      const contextMenuStyle = {
-        position: 'absolute',
-        backgroundColor: 'var(--dsw-alias-bg-layer-1)',
-        border: '1px solid var(--dsw-alias-border-l2)',
-        borderRadius: '6px',
-        boxShadow: '0 8px 24px rgba(0,0,0,0.3)',
-        zIndex: 1000,
-        minWidth: '150px',
-        display: 'flex',
-        flexDirection: 'column',
-        padding: '4px 0',
-        overflow: 'hidden'
-      };
-
-      const contextMenuItemStyle = {
-        padding: '7px 12px',
-        fontSize: '12px',
-        cursor: 'pointer',
-        display: 'flex',
-        alignItems: 'center',
-        gap: '8px',
-        color: 'var(--dsw-alias-label-primary)',
-        backgroundColor: 'transparent'
       };
 
       // Checkbox helper
