@@ -52,9 +52,23 @@ test('image cards keep a stable box so captions are not clipped', () => {
   assert.ok(imagePart.includes('onError'), 'a failed lazy thumbnail falls back to a placeholder');
 });
 
-test('the detail panel is an overlay drawer, so opening a photo never reflows the grid', () => {
-  assert.ok(imagePart.includes("'图片详情'"));
-  assert.ok(imagePart.includes("position: 'fixed', top: 0, right: 0, bottom: 0"));
+test('the filmstrip keeps stacks collapsed exactly like the grid', () => {
+  assert.ok(imagePart.includes('memberIds'), 'a stack maps to one filmstrip entry');
+  assert.ok(imagePart.includes('entry.count > 1'), 'the stack size badge is rendered');
+  assert.ok(imagePart.includes('navigateMember'), 'stack members are switched from the info panel');
+  assert.ok(imagePart.includes('entry.memberIds.includes(image?.id)'), 'focus stays on the stack thumbnail while browsing its members');
+  assert.ok(!imagePart.includes('entries.push(...card.members.map'), 'the filmstrip must not explode a stack into every member');
+});
+
+test('viewing a photo switches the library into a full loupe view with a filmstrip', () => {
+  assert.ok(imagePart.includes('if (detail) return renderLoupe();'), 'loupe replaces the whole library view');
+  assert.ok(imagePart.includes("'胶片条'"), 'filmstrip must exist');
+  assert.ok(imagePart.includes('data-current'), 'the current photo is marked in the filmstrip');
+  assert.ok(imagePart.includes('← 返回图库'));
+  assert.ok(imagePart.includes('renderImageInfo'), 'EXIF info lives in the loupe side panel');
+  assert.ok(imagePart.includes("boxShadow: current ? '0 0 0 2px rgba(37,99,235,0.35)'"), 'current photo gets a focus ring');
+  assert.equal(imagePart.includes("'图片详情'"), false, 'the old side drawer is gone');
+  assert.equal(imagePart.includes("position: 'fixed', top: 0, right: 0, bottom: 0"), false, 'no leftover floating drawer');
 });
 
 test('the shared browser atoms live in one place', () => {

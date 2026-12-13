@@ -22,7 +22,9 @@ function ImageLibraryWorkbench({ isMobile, styles }) {
   const [deleteDialog, setDeleteDialog] = useState(null);
   const [deleteConfirm, setDeleteConfirm] = useState('');
   const [deleteMode, setDeleteMode] = useState('all');
-  const [lightbox, setLightbox] = useState(false);
+  const [showInfo, setShowInfo] = useState(true);
+  const [zoom, setZoom] = useState(false);
+  const stripRef = useRef(null);
   const [menuFolderId, setMenuFolderId] = useState(null);
   const [collapsedFolderIds, setCollapsedFolderIds] = useState(new Set());
   const [folderDialog, setFolderDialog] = useState(null);
@@ -121,9 +123,35 @@ function ImageLibraryWorkbench({ isMobile, styles }) {
     return rendition || detail.image;
   })();
 
-  const navigateStack = (delta) => {
+  // 底部胶片条沿用网格的堆叠语义：一个卡片一张缩略图，堆叠组只显示封面并标张数，
+  // 组内成员在信息面板用 ‹ › 切换，避免把连拍拆成几十张缩略图。
+  const stripEntries = cards.map(card => {
+    const memberIds = card.kind === 'stack' && card.members?.length
+      ? card.members.map(member => member.id)
+      : [card.cover.id];
+    return {
+      id: card.cover.id,
+      memberIds,
+      file_name: card.cover.file_name,
+      thumb_url: card.cover.thumb_url,
+      count: card.count || memberIds.length
+    };
+  });
+  const stripIndex = stripEntries.findIndex(entry => entry.memberIds.includes(activeImage?.id));
+
+  const navigateImage = (delta) => {
+    if (!stripEntries.length) return;
+    const base = stripIndex >= 0 ? stripIndex : 0;
+    const next = Math.min(stripEntries.length - 1, Math.max(0, base + delta));
+    if (next === stripIndex) return;
+    openDetail(stripEntries[next].id);
+  };
+
+  // 在同一个堆叠内部切换成员（胶片条里堆叠是合并成一张的）
+  const navigateMember = (delta) => {
     if (!detail?.stack?.members?.length) return;
-    const next = (stackIndex + delta + detail.stack.members.length) % detail.stack.members.length;
+    const total = detail.stack.members.length;
+    const next = (stackIndex + delta + total) % total;
     setStackIndex(next);
     const member = detail.stack.members[next];
     setDetail({ ...detail, image: member, renditions: member.renditions || [member] });
@@ -270,14 +298,20 @@ function ImageLibraryWorkbench({ isMobile, styles }) {
 
   useEffect(() => {
     const onKey = (event) => {
-      if (event.key === 'Escape') { setLightbox(false); return; }
-      if (!lightbox) return;
-      if (event.key === 'ArrowLeft') navigateStack(-1);
-      if (event.key === 'ArrowRight') navigateStack(1);
+      if (!detail) return;
+      if (event.key === 'Escape') { setDetail(null); return; }
+      if (event.key === 'ArrowLeft') { event.preventDefault(); navigateImage(-1); }
+      if (event.key === 'ArrowRight') { event.preventDefault(); navigateImage(1); }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   });
+
+  // 切换图片时把胶片条里的当前项滚进可视范围
+  useEffect(() => {
+    const node = stripRef.current?.querySelector('[data-current="true"]');
+    if (node) node.scrollIntoView({ block: 'nearest', inline: 'center' });
+  }, [activeImage?.id]);
 
   const ratingColor = rating => ({ good: '#16a34a', normal: '#64748b', rejected: '#dc2626' }[rating] || 'transparent');
 
@@ -342,10 +376,185 @@ function ImageLibraryWorkbench({ isMobile, styles }) {
 
   const renderTree = nodes => (nodes || []).map(node => renderFolderNode(node, 0));
 
+  // 大图模式右侧信息面板：格式切换、标记、拍摄参数与完整 EXIF
+  const renderImageInfo = () => h('div', { style: { display: 'flex', flexDirection: 'column', gap: 10, padding: 12, overflowY: 'auto', minHeight: 0 } },
+    h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
+      (detail?.renditions || []).map(item => h('button', {
+        key: item.id,
+        style: item.id === detailFormatId ? { ...buttonPrimaryStyle, fontSize: 11 } : { ...buttonSecondaryStyle, fontSize: 11 },
+        onClick: () => setDetailFormatId(item.id)
+      }, item.format.toUpperCase()))
+    ),
+    h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
+      ['good', 'normal', 'rejected', 'unrated'].map(rating => h('button', {
+        key: rating,
+        style: {
+          ...buttonSecondaryStyle, fontSize: 11,
+          borderColor: activeImage?.rating === rating ? ratingColor(rating) : undefined
+        },
+        onClick: () => rate(rating)
+      }, ratingLabel(rating)))
+    ),
+    detail?.stack && h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
+      h('span', { style: { fontSize: 11, color: 'var(--dsw-alias-label-secondary)' } },
+        `堆叠 ${stackIndex + 1} / ${detail.stack.members.length}`),
+      h('button', { type: 'button', style: { ...buttonSecondaryStyle, fontSize: 11 }, onClick: () => navigateMember(-1), title: '堆叠内上一张' }, '‹'),
+      h('button', { type: 'button', style: { ...buttonSecondaryStyle, fontSize: 11 }, onClick: () => navigateMember(1), title: '堆叠内下一张' }, '›'),
+      h('button', { type: 'button', style: { ...buttonSecondaryStyle, fontSize: 11 }, onClick: dissolveStack }, '取消堆叠')
+    ),
+    h('div', { style: { fontSize: 11, color: 'var(--dsw-alias-label-secondary)', lineHeight: 1.7 } },
+      activeImage && [
+        activeImage.captured_at ? `拍摄：${activeImage.captured_at.replace('T', ' ')}` : '拍摄时间未知',
+        activeImage.camera_model ? `${activeImage.camera_model}${activeImage.lens ? ` · ${activeImage.lens}` : ''}` : null,
+        [activeImage.iso ? `ISO ${activeImage.iso}` : null, activeImage.aperture ? `f/${activeImage.aperture}` : null, activeImage.shutter_text, activeImage.focal_length ? `${Math.round(activeImage.focal_length)}mm` : null].filter(Boolean).join(' · ') || null,
+        activeImage.width && activeImage.height ? `${activeImage.width}×${activeImage.height}` : null
+      ].filter(Boolean).map(line => h('div', { key: line }, line))
+    ),
+    (() => {
+      const rows = activeImage ? [
+        ['文件名', activeImage.file_name],
+        ['格式', activeImage.format ? activeImage.format.toUpperCase() : null],
+        ['尺寸', activeImage.width && activeImage.height ? activeImage.width + ' × ' + activeImage.height : null],
+        ['文件大小', activeImage.file_size ? (activeImage.file_size / 1048576).toFixed(2) + ' MB' : null],
+        ['拍摄时间', activeImage.captured_at ? activeImage.captured_at.replace('T', ' ') : null],
+        ['相机', [activeImage.camera_make, activeImage.camera_model].filter(Boolean).join(' ')],
+        ['镜头', activeImage.lens],
+        ['光圈', activeImage.aperture ? 'f/' + activeImage.aperture : null],
+        ['快门', activeImage.shutter_text],
+        ['ISO', activeImage.iso],
+        ['焦距', activeImage.focal_length ? Math.round(activeImage.focal_length) + ' mm' : null],
+        ['等效焦距', activeImage.focal_length_35mm ? activeImage.focal_length_35mm + ' mm' : null],
+        ['曝光补偿', activeImage.exposure_bias != null ? (activeImage.exposure_bias > 0 ? '+' : '') + activeImage.exposure_bias.toFixed(1) + ' EV' : null],
+        ['闪光灯', activeImage.flash == null ? null : (activeImage.flash & 1 ? '已闪光' : '未闪光')],
+        ['白平衡', activeImage.white_balance == null ? null : (activeImage.white_balance === 0 ? '自动' : '手动')],
+        ['GPS', activeImage.gps_lat != null && activeImage.gps_lon != null ? activeImage.gps_lat + ', ' + activeImage.gps_lon : null],
+        ['路径', activeImage.file_path]
+      ].filter(row => row[1] !== null && row[1] !== undefined && row[1] !== '') : [];
+      if (!rows.length) return null;
+      return h('details', { style: { fontSize: 11, color: 'var(--dsw-alias-label-secondary)', borderTop: '1px solid var(--dsw-alias-border-l1)', paddingTop: 6 } },
+        h('summary', { style: { cursor: 'pointer', color: 'var(--dsw-alias-label-primary)', fontSize: 12 } }, 'EXIF 与文件信息'),
+        h('div', { style: { marginTop: 6, display: 'grid', gridTemplateColumns: '76px 1fr', rowGap: 3, columnGap: 8 } },
+          rows.flatMap(([label, value]) => [
+            h('span', { key: label + '-l', style: { opacity: 0.75 } }, label),
+            h('span', { key: label + '-v', style: { wordBreak: 'break-all' } }, String(value))
+          ])
+        )
+      );
+    })()
+  );
+
+  // 大图模式：整块工作区换成「大图 + 底部胶片条」，与 Lightroom 的 Loupe 视图一致
+  const renderLoupe = () => {
+    const image = activeImage;
+    return h('div', { style: { flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', backgroundColor: 'var(--dsw-alias-bg-base)' } },
+      h('div', {
+        style: {
+          flexShrink: 0, display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px',
+          borderBottom: '1px solid var(--dsw-alias-border-l1)', backgroundColor: 'var(--dsw-alias-bg-layer-1)'
+        }
+      },
+        h('button', { type: 'button', style: buttonSecondaryStyle, onClick: () => setDetail(null), title: '返回图片列表' }, '← 返回图库'),
+        h('strong', {
+          style: { flex: 1, fontSize: 13, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }
+        }, image?.file_name || ''),
+        h('span', { style: { fontSize: 11, color: 'var(--dsw-alias-label-secondary)', flexShrink: 0 } },
+          `${stripIndex >= 0 ? stripIndex + 1 : 0} / ${stripEntries.length}`),
+        detail?.stack && h('span', { style: { fontSize: 11, color: '#2563eb', flexShrink: 0 } },
+          `堆叠 ${stackIndex + 1}/${detail.stack.members.length}`),
+        h('button', {
+          type: 'button', style: zoom ? buttonPrimaryStyle : buttonSecondaryStyle,
+          onClick: () => setZoom(value => !value), title: '在适应窗口与 1:1 之间切换'
+        }, zoom ? '适应窗口' : '1:1'),
+        h('button', {
+          type: 'button', style: showInfo ? buttonPrimaryStyle : buttonSecondaryStyle,
+          onClick: () => setShowInfo(value => !value), title: '显示或隐藏拍摄信息'
+        }, '信息'),
+        h('button', {
+          type: 'button', style: buttonSecondaryStyle, disabled: stripIndex <= 0,
+          onClick: () => navigateImage(-1), title: '上一张（←）'
+        }, '‹'),
+        h('button', {
+          type: 'button', style: buttonSecondaryStyle, disabled: stripIndex < 0 || stripIndex >= stripEntries.length - 1,
+          onClick: () => navigateImage(1), title: '下一张（→）'
+        }, '›')
+      ),
+
+      h('div', { style: { flex: 1, minHeight: 0, display: 'flex', overflow: 'hidden' } },
+        h('div', {
+          style: {
+            flex: 1, minWidth: 0, display: 'flex', padding: 16, overflow: 'auto',
+            alignItems: zoom ? 'flex-start' : 'center', justifyContent: zoom ? 'flex-start' : 'center',
+            // 取景画布用深色底，和 Lightroom 的大图查看一致；四周留白由内边距控制
+            backgroundColor: 'rgba(0, 0, 0, 0.9)'
+          }
+        },
+          image?.preview_url
+            ? h('img', {
+              src: image.preview_url,
+              alt: image.file_name,
+              onClick: () => setZoom(value => !value),
+              style: zoom
+                ? { display: 'block', maxWidth: 'none', maxHeight: 'none', cursor: 'zoom-out' }
+                : { maxWidth: '100%', maxHeight: '100%', objectFit: 'contain', cursor: 'zoom-in', boxShadow: '0 8px 30px rgba(0,0,0,0.45)' }
+            })
+            : h('div', { style: { fontSize: 13, color: 'rgba(255,255,255,0.72)' } },
+              image?.preview_note === 'heic_unsupported' ? '当前 ffmpeg 不支持 HEIC 预览，可查看同组 JPEG' : '暂无预览')
+        ),
+        showInfo && !isMobile && h('aside', {
+          style: {
+            width: 320, flexShrink: 0, display: 'flex', flexDirection: 'column', minHeight: 0,
+            borderLeft: '1px solid var(--dsw-alias-border-l1)', backgroundColor: 'var(--dsw-alias-bg-layer-1)'
+          }
+        }, renderImageInfo())
+      ),
+
+      h('div', {
+        ref: stripRef,
+        'aria-label': '胶片条',
+        style: {
+          flexShrink: 0, display: 'flex', gap: 6, padding: '8px 12px 10px', overflowX: 'auto',
+          borderTop: '1px solid var(--dsw-alias-border-l1)', backgroundColor: 'var(--dsw-alias-bg-layer-1)'
+        }
+      },
+        stripEntries.map(entry => {
+          const current = entry.memberIds.includes(image?.id);
+          return h('button', {
+            key: entry.id,
+            type: 'button',
+            'data-current': current ? 'true' : 'false',
+            title: entry.file_name,
+            onClick: () => openDetail(entry.id),
+            style: {
+              flexShrink: 0, width: 84, height: 58, padding: 0, borderRadius: 4, overflow: 'hidden',
+              position: 'relative', cursor: 'pointer', backgroundColor: 'var(--dsw-alias-bg-layer-2)',
+              border: current ? '2px solid #2563eb' : '2px solid transparent',
+              boxShadow: current ? '0 0 0 2px rgba(37,99,235,0.35)' : 'none',
+              opacity: current ? 1 : 0.85
+            }
+          },
+            h('img', {
+              src: entry.thumb_url, alt: entry.file_name, loading: 'lazy',
+              style: { width: '100%', height: '100%', objectFit: 'cover', display: 'block' }
+            }),
+            entry.count > 1 && h('span', {
+              style: {
+                position: 'absolute', top: 2, right: 2, padding: '0 4px', borderRadius: 3,
+                backgroundColor: 'rgba(0,0,0,0.65)', color: '#ffffff', fontSize: 10, lineHeight: '14px'
+              }
+            }, entry.count)
+          );
+        })
+      )
+    );
+  };
+
+
   const cardStyle = {
     border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 8, overflow: 'hidden',
     backgroundColor: 'var(--dsw-alias-bg-layer-1)', cursor: 'pointer', position: 'relative'
   };
+
+  if (detail) return renderLoupe();
 
   return h('div', { style: { display: 'flex', gap: 10, height: '100%', minHeight: 0 } },
     h('aside', {
@@ -499,118 +708,6 @@ function ImageLibraryWorkbench({ isMobile, styles }) {
           }, loading ? '加载中…' : `加载更多（已加载 ${cards.length} / ${totalCards} 张卡片）`)
           : totalCards > 0 && h('span', { style: { fontSize: 11, color: 'var(--dsw-alias-label-secondary)' } }, `已加载全部 ${totalCards} 张卡片`)
       )
-      )
-    ),
-
-    detail && h('div', {
-      role: 'complementary',
-      'aria-label': '图片详情',
-      style: {
-        position: 'fixed', top: 0, right: 0, bottom: 0, zIndex: 2600,
-        width: isMobile ? '100vw' : 400,
-        borderLeft: '1px solid var(--dsw-alias-border-l2)',
-        backgroundColor: 'var(--dsw-alias-bg-layer-1)',
-        boxShadow: '-16px 0 40px rgba(0,0,0,0.35)',
-        display: 'flex', flexDirection: 'column', overflow: 'hidden'
-      }
-    },
-      h('div', { style: { padding: 8, display: 'flex', gap: 6, alignItems: 'center', borderBottom: '1px solid var(--dsw-alias-border-l1)' } },
-        h('strong', { style: { fontSize: 12.5, flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
-          activeImage?.file_name || ''),
-        detail.stack && h('span', { style: { fontSize: 11, color: 'var(--dsw-alias-label-secondary)' } },
-          `${stackIndex + 1}/${detail.stack.members.length}`),
-        detail.stack && h('button', { style: buttonSecondaryStyle, onClick: () => navigateStack(-1) }, '‹'),
-        detail.stack && h('button', { style: buttonSecondaryStyle, onClick: () => navigateStack(1) }, '›'),
-        detail.stack && h('button', { style: buttonSecondaryStyle, onClick: dissolveStack }, '取消堆叠'),
-        h('button', { style: buttonSecondaryStyle, onClick: () => setLightbox(true) }, '大图'),
-        h('button', { style: buttonSecondaryStyle, onClick: () => setDetail(null) }, '关闭')
-      ),
-      h('div', {
-        style: { flex: 1, minHeight: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 8, backgroundColor: 'var(--dsw-alias-bg-base)' }
-      },
-        activeImage?.preview_url
-          ? h('img', {
-            src: activeImage.preview_url, alt: activeImage.file_name,
-            onClick: () => setLightbox(true),
-            style: { maxWidth: '100%', maxHeight: '100%', objectFit: 'contain', cursor: 'zoom-in' }
-          })
-          : h('div', { style: { fontSize: 12, color: 'var(--dsw-alias-label-secondary)', textAlign: 'center' } },
-            activeImage?.preview_note === 'heic_unsupported' ? '当前 ffmpeg 不支持 HEIC 预览，可查看同组 JPEG' : '暂无预览')
-      ),
-      h('div', { style: { padding: 8, display: 'flex', flexDirection: 'column', gap: 8 } },
-        h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
-          (detail.renditions || []).map(item => h('button', {
-            key: item.id,
-            style: item.id === detailFormatId ? { ...buttonPrimaryStyle, fontSize: 11 } : { ...buttonSecondaryStyle, fontSize: 11 },
-            onClick: () => { setDetailFormatId(item.id); }
-          }, item.format.toUpperCase()))
-        ),
-        h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
-          ['good', 'normal', 'rejected', 'unrated'].map(rating => h('button', {
-            key: rating,
-            style: {
-              ...buttonSecondaryStyle, fontSize: 11,
-              borderColor: activeImage?.rating === rating ? ratingColor(rating) : undefined
-            },
-            onClick: () => rate(rating)
-          }, ratingLabel(rating)))
-        ),
-        h('div', { style: { fontSize: 11, color: 'var(--dsw-alias-label-secondary)', lineHeight: 1.7 } },
-          activeImage && [
-            activeImage.captured_at ? `拍摄：${activeImage.captured_at.replace('T', ' ')}` : '拍摄时间未知',
-            activeImage.camera_model ? `${activeImage.camera_model}${activeImage.lens ? ` · ${activeImage.lens}` : ''}` : null,
-            [activeImage.iso ? `ISO ${activeImage.iso}` : null, activeImage.aperture ? `f/${activeImage.aperture}` : null, activeImage.shutter_text, activeImage.focal_length ? `${Math.round(activeImage.focal_length)}mm` : null].filter(Boolean).join(' · ') || null,
-            activeImage.width && activeImage.height ? `${activeImage.width}×${activeImage.height}` : null
-          ].filter(Boolean).map(line => h('div', { key: line }, line))
-        ),
-        (() => {
-          const rows = activeImage ? [
-            ['文件名', activeImage.file_name],
-            ['格式', activeImage.format ? activeImage.format.toUpperCase() : null],
-            ['尺寸', activeImage.width && activeImage.height ? activeImage.width + ' × ' + activeImage.height : null],
-            ['文件大小', activeImage.file_size ? (activeImage.file_size / 1048576).toFixed(2) + ' MB' : null],
-            ['拍摄时间', activeImage.captured_at ? activeImage.captured_at.replace('T', ' ') : null],
-            ['相机', [activeImage.camera_make, activeImage.camera_model].filter(Boolean).join(' ')],
-            ['镜头', activeImage.lens],
-            ['光圈', activeImage.aperture ? 'f/' + activeImage.aperture : null],
-            ['快门', activeImage.shutter_text],
-            ['ISO', activeImage.iso],
-            ['焦距', activeImage.focal_length ? Math.round(activeImage.focal_length) + ' mm' : null],
-            ['等效焦距', activeImage.focal_length_35mm ? activeImage.focal_length_35mm + ' mm' : null],
-            ['曝光补偿', activeImage.exposure_bias != null ? (activeImage.exposure_bias > 0 ? '+' : '') + activeImage.exposure_bias.toFixed(1) + ' EV' : null],
-            ['闪光灯', activeImage.flash == null ? null : (activeImage.flash & 1 ? '已闪光' : '未闪光')],
-            ['白平衡', activeImage.white_balance == null ? null : (activeImage.white_balance === 0 ? '自动' : '手动')],
-            ['GPS', activeImage.gps_lat != null && activeImage.gps_lon != null ? activeImage.gps_lat + ', ' + activeImage.gps_lon : null],
-            ['路径', activeImage.file_path]
-          ].filter(row => row[1] !== null && row[1] !== undefined && row[1] !== '') : [];
-          if (!rows.length) return null;
-          return h('details', { style: { fontSize: 11, color: 'var(--dsw-alias-label-secondary)', borderTop: '1px solid var(--dsw-alias-border-l1)', paddingTop: 6 } },
-            h('summary', { style: { cursor: 'pointer', color: 'var(--dsw-alias-label-primary)', fontSize: 12 } }, 'EXIF 与文件信息'),
-            h('div', { style: { marginTop: 6, display: 'grid', gridTemplateColumns: '76px 1fr', rowGap: 3, columnGap: 8 } },
-              rows.flatMap(([label, value]) => [
-                h('span', { key: label + '-l', style: { opacity: 0.75 } }, label),
-                h('span', { key: label + '-v', style: { wordBreak: 'break-all' } }, String(value))
-              ])
-            )
-          );
-        })()
-      )
-    ),
-
-    lightbox && activeImage && h('div', {
-      style: { position: 'fixed', inset: 0, zIndex: 3000, backgroundColor: 'rgba(0,0,0,0.94)', display: 'flex', flexDirection: 'column' }
-    },
-      h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', color: '#fff', fontSize: 12 } },
-        h('span', { style: { flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, activeImage.file_name),
-        detail && detail.stack ? h('span', null, (stackIndex + 1) + '/' + detail.stack.members.length) : null,
-        detail && detail.stack ? h('button', { style: buttonSecondaryStyle, onClick: () => navigateStack(-1) }, '‹') : null,
-        detail && detail.stack ? h('button', { style: buttonSecondaryStyle, onClick: () => navigateStack(1) }, '›') : null,
-        h('button', { style: buttonSecondaryStyle, onClick: () => setLightbox(false) }, '关闭')
-      ),
-      h('div', { style: { flex: 1, minHeight: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 12 } },
-        activeImage.preview_url
-          ? h('img', { src: activeImage.preview_url, alt: activeImage.file_name, style: { maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' } })
-          : h('div', { style: { color: '#fff', fontSize: 13 } }, '暂无预览')
       )
     ),
 
