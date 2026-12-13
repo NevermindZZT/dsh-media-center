@@ -6,7 +6,7 @@ import { streamImageFile } from '../../core/stream.js';
  * 删除是唯一会写源文件的动作：必须显式传 confirm_text 且等于删除张数。
  */
 export function createImageRouter(ctx) {
-  const { imageService, imageAi, db } = ctx;
+  const { imageService, imageAi } = ctx;
   const integer = (value, fallback, max) => {
     if (value == null || value === '') return fallback;
     if (!/^\d+$/.test(String(value))) throw new Error('invalid pagination');
@@ -22,24 +22,19 @@ export function createImageRouter(ctx) {
 
     // 图片库目录树与视频库目录树完全独立：读写都走 imageFolders（library='image'）。
     if (pathname === '/api/media-center/image-folders' && method === 'GET') {
-      return jsonResponse(res, { success: true, folders: db.imageFolders.getFolderTree() });
+      return jsonResponse(res, { success: true, folders: imageService.listFolders() });
     }
     if (pathname === '/api/media-center/image-folders' && method === 'POST') {
       const body = await parseJsonBody(req);
-      if (!body.name) return jsonResponse(res, { success: false, error: '分类名称不能为空' }, 400);
-      return jsonResponse(res, { success: true, folder: db.imageFolders.createFolder(body.name, body.parent_id || null) });
+      return jsonResponse(res, { success: true, folder: imageService.createFolder({ name: body.name, parentId: body.parent_id || null }) });
     }
     const imageFolderMatch = pathname.match(/^\/api\/media-center\/image-folders\/(folder_[0-9a-f]{12})$/);
     if (imageFolderMatch && method === 'PUT') {
       const body = await parseJsonBody(req);
-      if (!body.name) return jsonResponse(res, { success: false, error: '分类名称不能为空' }, 400);
-      const folder = db.imageFolders.renameFolder(imageFolderMatch[1], body.name);
-      if (!folder) return jsonResponse(res, { success: false, error: '分类不存在或不属于图片库' }, 404);
-      return jsonResponse(res, { success: true, folder });
+      return jsonResponse(res, { success: true, folder: imageService.renameFolder(imageFolderMatch[1], body.name) });
     }
     if (imageFolderMatch && method === 'DELETE') {
-      db.imageFolders.deleteFolder(imageFolderMatch[1]);
-      return jsonResponse(res, { success: true });
+      return jsonResponse(res, { success: true, ...imageService.deleteFolder(imageFolderMatch[1]) });
     }
 
     if (pathname === '/api/media-center/images' && method === 'GET') {
@@ -58,8 +53,14 @@ export function createImageRouter(ctx) {
 
     if (pathname === '/api/media-center/images/import' && method === 'POST') {
       const body = await parseJsonBody(req);
-      const result = await imageService.importDirectory({
-        directoryPath: body.directory_path,
+      const paths = Array.isArray(body.directory_paths) && body.directory_paths.length
+        ? body.directory_paths
+        : body.directory_path;
+      if (Array.isArray(paths) && paths.some(item => typeof item !== 'string' || !item.trim())) {
+        return jsonResponse(res, { success: false, error: 'directory_paths 必须是绝对路径数组' }, 400);
+      }
+      const result = await imageService.importDirectories({
+        directoryPaths: paths,
         parentFolderId: body.folder_id || null
       });
       return jsonResponse(res, { success: true, ...result });
@@ -119,10 +120,8 @@ export function createImageRouter(ctx) {
     if (imageMatch) {
       const [, id, variant] = imageMatch;
       if (variant && method === 'GET') {
-        const detail = imageService.detail(id);
-        if (!detail) return jsonResponse(res, { success: false, error: '图片不存在' }, 404);
-        const row = imageService.store.get(id);
-        const file = variant === 'thumb' ? row.thumb_path : row.preview_path;
+        // 缩略图/预览按需生成并缓存；生成不了的格式返回 404，前端显示占位
+        const file = await imageService.ensureDerived(id, variant);
         if (!file) return jsonResponse(res, { success: false, error: '该格式暂无预览' }, 404);
         return streamImageFile(res, file);
       }

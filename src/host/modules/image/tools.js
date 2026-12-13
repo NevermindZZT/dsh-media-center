@@ -47,20 +47,48 @@ export function createImageTools(ctx) {
   });
 
   addTool({
-    name: 'media_center_image_import_folder',
-    description: '把一个本地目录（含其子目录结构）导入图片库。只建立引用，不复制、不修改源文件。',
+    name: 'media_center_image_folder',
+    description: '管理图片库相册（图片分类）：list 列出目录树与图片数，create 新建相册或子相册，rename 重命名，delete 删除分类（图片回到根目录，绝不删除源文件）。',
     parameters: {
       type: 'object',
       properties: {
-        directory_path: { type: 'string', description: '用户明确指定的目录绝对路径。' },
-        folder_id: { type: 'string', description: '父级分类 ID；省略则在根目录按目录名新建。' }
+        action: { type: 'string', enum: ['list', 'create', 'rename', 'delete'] },
+        folder_id: { type: 'string', description: 'rename / delete 的目标分类 ID。' },
+        parent_id: { type: 'string', description: 'create 的父分类 ID；省略则新建顶级相册。' },
+        name: { type: 'string', description: 'create / rename 使用的分类名称。' }
       },
-      required: ['directory_path'],
+      required: ['action'],
       additionalProperties: false
     },
     async execute(args) {
       if (!imageService) return { success: false, error: '图片库不可用' };
-      return { success: true, ...(await imageService.importDirectory({ directoryPath: args.directory_path, parentFolderId: args.folder_id || null })) };
+      const action = args?.action;
+      if (action === 'list') return { success: true, folders: imageService.listFolders() };
+      if (action === 'create') return { success: true, folder: imageService.createFolder({ name: args.name, parentId: args.parent_id || null }) };
+      if (action === 'rename') return { success: true, folder: imageService.renameFolder(args.folder_id, args.name) };
+      if (action === 'delete') return { success: true, ...imageService.deleteFolder(args.folder_id) };
+      return { success: false, error: '无效的操作' };
+    }
+  });
+
+  addTool({
+    name: 'media_center_image_import_folder',
+    description: '把一个或多个本地目录（含子目录结构）导入图片库的目标相册。只建立引用，不复制、不修改源文件。',
+    parameters: {
+      type: 'object',
+      properties: {
+        directory_path: { type: 'string', description: '单个目录绝对路径（与 directory_paths 二选一）。' },
+        directory_paths: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 20, description: '一次导入多个目录，每个目录在相册下各成为一个子分类。' },
+        folder_id: { type: 'string', description: '目标相册/分类 ID；省略则在根目录按目录名新建相册。' }
+      },
+      additionalProperties: false
+    },
+    async execute(args) {
+      if (!imageService) return { success: false, error: '图片库不可用' };
+      const paths = Array.isArray(args?.directory_paths) && args.directory_paths.length
+        ? args.directory_paths
+        : args?.directory_path;
+      return { success: true, ...(await imageService.importDirectories({ directoryPaths: paths, parentFolderId: args?.folder_id || null })) };
     }
   });
 

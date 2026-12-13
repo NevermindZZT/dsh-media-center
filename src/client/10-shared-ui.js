@@ -157,6 +157,135 @@
       ));
     }
 
+    // ---- 文件浏览 / 选择器共用外壳 ----
+    // 视频库的“导入素材/目录”与图片库的“导入图片目录”必须长得一样、行为一样，
+    // 因此驱动器、快速位置、路径栏、列表容器与目录行都收敛到这一处，禁止各库另写一份。
+
+    function browserShortcutStyle(secondaryStyle) {
+      return { ...secondaryStyle, padding: '3px 8px', fontSize: '11px' };
+    }
+
+    function browserPathBarStyle() {
+      return {
+        display: 'flex', alignItems: 'center', gap: '6px', padding: '6px 10px',
+        backgroundColor: 'var(--dsw-alias-bg-layer-2)', borderRadius: '5px',
+        border: '1px solid var(--dsw-alias-border-l1)', fontSize: '12px'
+      };
+    }
+
+    function browserPanelStyle(isMobile) {
+      return {
+        flex: 1, minHeight: isMobile ? '160px' : '220px', maxHeight: '320px', overflowY: 'auto',
+        border: '1px solid var(--dsw-alias-border-l1)', borderRadius: '6px',
+        backgroundColor: 'var(--dsw-alias-bg-base)', padding: '6px'
+      };
+    }
+
+    function browserFolderRowStyle(active) {
+      return {
+        minHeight: '38px', padding: '0 4px', borderRadius: '4px', display: 'flex',
+        alignItems: 'center', gap: '8px', fontSize: '13px',
+        backgroundColor: active ? 'var(--dsw-alias-bg-layer-2)' : 'transparent',
+        border: active ? '1px solid var(--dsw-alias-border-l2)' : '1px solid transparent'
+      };
+    }
+
+    function browserFolderButtonStyle(secondaryStyle) {
+      return {
+        ...secondaryStyle, padding: '6px 10px', minHeight: '38px', fontSize: '13px',
+        flex: 1, textAlign: 'left', display: 'inline-flex', alignItems: 'center', justifyContent: 'space-between'
+      };
+    }
+
+    function renderBrowserShortcuts({ data, disabled, secondaryStyle, onNavigate }) {
+      if (!data) return null;
+      return h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '6px' } },
+        (data.drive_roots || []).map((drive, index) =>
+          h('button', {
+            key: 'drive_' + index,
+            type: 'button',
+            disabled,
+            style: browserShortcutStyle(secondaryStyle),
+            onClick: () => onNavigate(drive.path)
+          }, Icon.hardDrive({ size: 12 }), drive.name)
+        ),
+        (data.quick_places || []).map((place, index) =>
+          h('button', {
+            key: 'quick_' + index,
+            type: 'button',
+            disabled,
+            style: browserShortcutStyle(secondaryStyle),
+            onClick: () => onNavigate(place.path)
+          }, Icon.folder({ size: 12 }), place.name)
+        )
+      );
+    }
+
+    function renderBrowserPathBar({ data, disabled, secondaryStyle, onNavigate, trailing }) {
+      if (!data) return null;
+      return h('div', { style: browserPathBarStyle() },
+        data.parent_path && h('button', {
+          type: 'button',
+          disabled,
+          style: { ...secondaryStyle, padding: '2px 6px', fontSize: '11px' },
+          onClick: () => onNavigate(data.parent_path)
+        }, Icon.arrowUp({ size: 12 }), '上一级'),
+        h('span', { style: { color: 'var(--dsw-alias-label-secondary)', flexShrink: 0 } }, '当前目录:'),
+        h('span', {
+          title: data.current_path,
+          style: { fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1 }
+        }, data.current_path),
+        trailing
+      );
+    }
+
+    function renderBrowserFolderRow({ folder, disabled, secondaryStyle, active = false, leading, onEnter, trailing }) {
+      return h('div', { key: folder.path, style: browserFolderRowStyle(active) },
+        leading,
+        h('button', {
+          type: 'button',
+          disabled,
+          title: folder.path,
+          style: browserFolderButtonStyle(secondaryStyle),
+          onClick: () => onEnter(folder.path)
+        },
+          h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: '6px', minWidth: 0 } },
+            Icon.folder({ size: 14, color: 'var(--dsw-alias-label-secondary)' }),
+            h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, folder.name)),
+          trailing !== undefined
+            ? trailing
+            : h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: '3px', fontSize: '11px', color: 'var(--dsw-alias-label-secondary)' } },
+                '进入', Icon.chevronRight({ size: 11 }))
+        )
+      );
+    }
+
+    function renderBrowserEmpty(text) {
+      return h('div', { style: { padding: '20px', textAlign: 'center', color: 'var(--dsw-alias-label-secondary)', fontSize: '12px' } }, text);
+    }
+
+    /** 目录浏览状态：视频库与图片库共用，返回当前目录数据与跳转函数。 */
+    function useDirectoryBrowser() {
+      const [browserData, setBrowserData] = useState(null);
+      const [browserLoading, setBrowserLoading] = useState(false);
+      const navigate = async (dirPath) => {
+        setBrowserLoading(true);
+        try {
+          const url = dirPath
+            ? `/api/media-center/fs/browse?dir=${encodeURIComponent(dirPath)}`
+            : '/api/media-center/fs/browse';
+          const res = await apiFetch(url);
+          const data = await res.json();
+          if (data.success) setBrowserData(data);
+        } catch (error) {
+          console.error('Failed to browse directory', error);
+        } finally {
+          setBrowserLoading(false);
+        }
+      };
+      return { browserData, browserLoading, navigate };
+    }
+
     // 目录树/卡片共用的弹出菜单样式（视频库与图片库共用）
     const buttonGhostStyle = {
       padding: '4px 6px',

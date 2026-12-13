@@ -19,6 +19,8 @@ export function createImageModule(ctx) {
           '目标父分类不属于当前素材库，请刷新后重试',
           'directory_path must be an absolute path',
           'directory_path must be a directory',
+          '请选择要导入的目录',
+          '单次最多导入 20 个目录',
           '未选择要删除的图片',
           '无效的删除模式',
           '确认文本必须等于删除张数',

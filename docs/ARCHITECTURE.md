@@ -629,17 +629,23 @@ Host 端在 `/api/media-center` 前缀下注册以下 HTTP 接口。路径按功
 
 | 方法 | 路由路径 | 功能说明 |
 |---|---|---|
-| `GET/POST` | `/image-folders` | 读取图片库自己的目录树（`library='image'`）或新建分类；与视频库 `/folders` 完全独立 |
-| `PUT/DELETE` | `/image-folders/:id` | 重命名 / 删除图片分类；跨库 id 一律拒绝 |
+| `GET/POST` | `/image-folders` | 读取图片库自己的目录树（`library='image'`）或新建相册；`parent_id` 省略即顶级相册；与视频库 `/folders` 完全独立 |
+| `PUT/DELETE` | `/image-folders/:id` | 重命名 / 删除相册；跨库 id 一律拒绝；删除只让图片回到根目录，不删源文件 |
 | `GET` | `/images` | 以卡片为单位列出图片（堆叠 / RAW+JPEG 组各算一张），支持分类、标记与文件名筛选 |
-| `POST` | `/images/import` | 导入目录并镜像子目录；同一按快门的 RAW+JPEG 归为一张，按 1 秒阈值自动堆叠连拍 |
+| `POST` | `/images/import` | 导入一个或多个目录（`directory_path` \| `directory_paths[]`，最多 20 个）；每个目录在目标相册下成为子分类，目录自身的子文件夹继续镜像；同一按快门的 RAW+JPEG 归为一张，按 1 秒阈值自动堆叠连拍 |
 | `POST` | `/images/stacks/recompute` | 按选中照片（`image_ids`）或整个分类重新识别连拍；手动堆叠不受影响 |
 | `GET` | `/images/:id` | 单张详情：所在堆叠、同组格式（RAW/JPEG/HEIC）与 EXIF 元数据（时间、相机、镜头、光圈、快门、ISO、焦距、曝光补偿、白平衡、GPS） |
-| `GET` | `/images/:id/thumb` | `/images/:id/preview` | 缩略图与预览（RAW 用内嵌 JPEG 生成，HEIC 依赖 ffmpeg 的 libheif） |
+| `GET` | `/images/:id/thumb` | `/images/:id/preview` | 按需生成并缓存（缩略图 320px / 预览 2048px）；导入阶段不产出派生图，生成失败的原因记在 `preview_note` 里，避免反复重试 |
 | `PUT` | `POST` | `/images/:id` | `/images/ratings` | 单张或批量标记：好片 / 普通 / 废片 / 未标记 |
 | `POST` | `/images/ai-cull` | 对选中照片（`image_ids`）或整个分类执行 AI 选片，只写建议标记（`rating_source='ai'`），不删除任何文件 |
 | `POST` | `/image-stacks` | `DELETE /image-stacks/:id` | 手动堆叠 / 取消堆叠 |
 | `POST` | `/images/delete-preview` | `/images/delete` | 删除前预览与执行；`confirm_text` 必须等于张数，删除前校验指纹与目录归属 |
+
+> **相册语义**：相册是用户手动建立的容器（`source_dir_path` 为空）。向空相册导入单个目录时，相册**接管**该目录：`source_dir_path` 指向它，目录自身的子文件夹直接成为相册下的分类，不会多出一层同名节点，相册名保持用户起的名字。相册已有内容后再导入，或一次导入多个目录时，每个目录都在相册下按目录名各建一个子分类。删除相册只让图片回到根目录，源文件始终只读。
+>
+> **派生图按需生成**：导入只写元数据（EXIF、指纹、尺寸），不调用 ffmpeg；`/thumb` 在卡片渲染时生成 320px，`/preview` 只在打开详情或大图时生成 2048px，同一张图同一档位只跑一次，全局并发上限 3。这样 300 张照片的导入是秒级，而不是逐张全尺寸解码的几分钟。
+>
+> **方向**：RAW 容器里的内嵌预览通常不带 Orientation，因此 RAW 一律关掉 ffmpeg 自动旋转、按 TIFF IFD0 的 Orientation 自行 `transpose/hflip/vflip`；派生图文件名带 `-o<n>` 后缀，方向变化时旧缓存自动失效，图片 URL 也会带 `?o=<n>` 以避免浏览器沿用旧图。JPEG/TIFF/HEIC 交给 ffmpeg 自动旋转。
 
 **project 模块（项目库）**
 

@@ -6,7 +6,7 @@ import path from 'node:path';
 import { identityFromStat, identityMatches, pathKey, sameIdentity } from '../../core/source-identity.js';
 import { isImageExtension, sniffImageFormat } from '../../core/image/format.js';
 import { extractEmbeddedJpeg, jpegDimensions, parseExif } from '../../core/image/exif.js';
-import { buildPreviews, dropPreviews } from '../../core/image/thumbnail.js';
+import { buildPreviews, derivedPath, dropPreviews, effectiveOrientation } from '../../core/image/thumbnail.js';
 import { imageId } from './store.js';
 
 /**
@@ -18,6 +18,7 @@ import { imageId } from './store.js';
 const RATINGS = new Set(['unrated', 'good', 'normal', 'rejected']);
 const MAX_SCAN_FILES = 20000;
 const MAX_CARD_SCAN = 8000;
+const MAX_IMPORT_DIRS = 20;
 const DEFAULT_BURST_GAP_SECONDS = 1;
 const PREVIEW_CONCURRENCY = 3;
 
@@ -36,20 +37,6 @@ function renditionKeyOf({ folderId, capturedAt, fileName }) {
   return crypto.createHash('sha1').update(seed).digest('hex');
 }
 
-async function mapWithConcurrency(items, limit, worker) {
-  const results = new Array(items.length);
-  let cursor = 0;
-  const runners = Array.from({ length: Math.min(limit, items.length) }, async () => {
-    while (true) {
-      const index = cursor++;
-      if (index >= items.length) return;
-      results[index] = await worker(items[index], index);
-    }
-  });
-  await Promise.all(runners);
-  return results;
-}
-
 export class ImageService {
   constructor({ db, mediaEngine, store, cacheDir }) {
     this.db = db;
@@ -60,6 +47,13 @@ export class ImageService {
 
   #thumbUrl(id) { return `/api/media-center/images/${id}/thumb`; }
   #previewUrl(id) { return `/api/media-center/images/${id}/preview`; }
+
+  /** 需要旋转的图片在 URL 上带方向标记，避免浏览器沿用旧的（未旋转）缓存图。 */
+  #derivedUrl(row, variant) {
+    const base = variant === 'thumb' ? this.#thumbUrl(row.id) : this.#previewUrl(row.id);
+    const oriented = effectiveOrientation(row.format, row.orientation);
+    return oriented > 1 ? `${base}?o=${oriented}` : base;
+  }
 
   #toImageDto(row) {
     return {
@@ -92,15 +86,80 @@ export class ImageService {
       camera_make: row.camera_make,
       captured_at_source: row.captured_at_source,
       preview_note: row.preview_note,
-      thumb_url: row.thumb_path ? this.#thumbUrl(row.id) : null,
-      preview_url: row.preview_path ? this.#previewUrl(row.id) : null,
+      thumb_url: this.#derivedUrl(row, 'thumb'),
+      preview_url: this.#derivedUrl(row, 'preview'),
       ai_score: row.ai_score,
       ai_verdict: row.ai_verdict,
       ai_reasons: row.ai_reasons_json ? JSON.parse(row.ai_reasons_json) : null
     };
   }
 
-  async importDirectory({ directoryPath, parentFolderId = null, onProgress = null }) {
+  /** 相册是否还是空的：没有子分类、没有登记源目录、子树里没有图片。 */
+  #isAlbumEmpty(folderId) {
+    const folder = this.db.imageFolders.get(folderId);
+    if (!folder || folder.source_dir_path) return false;
+    const ids = this.db.imageFolders.getAllDescendantFolderIds(folderId);
+    if (ids.length > 1) return false;
+    return (this.store.countForFolder(ids)[0]?.count || 0) === 0;
+  }
+
+  /**
+   * 导入一个或多个物理目录。
+   *
+   * 相册语义：
+   * - 选中空相册、且本次只导入一个目录时，该相册接管这个目录，
+   *   目录自身的子文件夹直接成为相册下的分类（不会多出一层同名节点）；
+   * - 其余情况（相册已有内容，或一次导入多个目录）都在目标分类下
+   *   按目录名各建一个子分类，子目录继续向下镜像。
+   */
+  async importDirectories({ directoryPaths, parentFolderId = null, onProgress = null } = {}) {
+    const list = (Array.isArray(directoryPaths) ? directoryPaths : [directoryPaths])
+      .filter(item => typeof item === 'string' && item.trim());
+    if (!list.length) throw new Error('请选择要导入的目录');
+    if (list.length > MAX_IMPORT_DIRS) throw new Error(`单次最多导入 ${MAX_IMPORT_DIRS} 个目录`);
+    if (parentFolderId && !this.db.imageFolders.get(parentFolderId)) throw new Error('父分类不属于图片库');
+
+    const results = [];
+    for (const directoryPath of list) {
+      const adoptParent = list.length === 1 && !!parentFolderId && this.#isAlbumEmpty(parentFolderId);
+      results.push(await this.importDirectory({ directoryPath, parentFolderId, adoptParent, onProgress }));
+    }
+
+    const sum = key => results.reduce((total, item) => total + (item[key] || 0), 0);
+    return {
+      scanned: sum('scanned'),
+      imported: sum('imported'),
+      duplicated: sum('duplicated'),
+      failed: sum('failed'),
+      stacks: sum('stacks'),
+      root_folder_id: results[0]?.root_folder_id || null,
+      folders: results.map(item => item.root_folder_id),
+      adopted_parent: results.some(item => item.adopted_parent),
+      shared: results.some(item => item.shared),
+      results
+    };
+  }
+
+  #importLocks = new Map();
+
+  /**
+   * 同一目录的导入做串行化：重复点击/重试不会并发写同一批文件，
+   * 后到的请求直接复用正在进行的任务结果（已入库文件本来也会被跳过）。
+   */
+  async importDirectory(options = {}) {
+    const key = path.resolve(String(options.directoryPath || ''));
+    const running = this.#importLocks.get(key);
+    if (running) {
+      // 复用在途结果，并标记 shared，避免调用方把同一批文件重复计数
+      const result = await running;
+      return { ...result, shared: true };
+    }
+    const task = this.#importDirectoryUnlocked(options);
+    this.#importLocks.set(key, task);
+    try { return await task; } finally { this.#importLocks.delete(key); }
+  }
+
+  async #importDirectoryUnlocked({ directoryPath, parentFolderId = null, adoptParent = false, onProgress = null }) {
     if (typeof directoryPath !== 'string' || !path.isAbsolute(directoryPath)) throw new Error('directory_path must be an absolute path');
     if (parentFolderId && !this.db.imageFolders.get(parentFolderId)) throw new Error('父分类不属于图片库');
     const realRoot = await fsp.realpath(directoryPath).catch(() => { throw new Error('目录不可用'); });
@@ -108,7 +167,15 @@ export class ImageService {
     if (!rootStat.isDirectory()) throw new Error('directory_path must be a directory');
 
     const rootName = path.basename(realRoot);
-    const rootFolder = this.db.imageFolders.ensureFolder(rootName, realRoot, parentFolderId || null);
+    let rootFolder = null;
+    let adopted = false;
+    if (parentFolderId && adoptParent) {
+      // 空相册接管这个物理目录：目录自身的子文件夹直接成为相册下的分类
+      this.db.db.prepare("UPDATE folders SET source_dir_path = ? WHERE id = ? AND library = 'image'").run(realRoot, parentFolderId);
+      rootFolder = this.db.imageFolders.get(parentFolderId);
+      adopted = !!rootFolder;
+    }
+    if (!rootFolder) rootFolder = this.db.imageFolders.ensureFolder(rootName, realRoot, parentFolderId || null);
     const files = [];
 
     const walk = async (dir) => {
@@ -204,7 +271,7 @@ export class ImageService {
 
     // 归组后再挑主图：RAW 优先，其次体积更大的一张
     this.#rebalanceRenditions(insertQueue);
-    await this.#buildPreviewsFor(insertQueue, onProgress);
+    // 缩略图与预览改为按需生成：导入只写元数据，避免一次导入触发成百上千次全尺寸解码
     const stacks = await this.clusterBursts({ folderId: rootFolder?.id || null });
 
     return {
@@ -214,6 +281,8 @@ export class ImageService {
       failed,
       stacks,
       root_folder_id: rootFolder?.id || null,
+      folder_name: rootFolder?.name || null,
+      adopted_parent: adopted,
       notes
     };
   }
@@ -231,42 +300,102 @@ export class ImageService {
     }
   }
 
-  async #buildPreviewsFor(queue, onProgress) {
-    if (!queue.length) return;
-    let bins = null;
-    try { bins = await this.mediaEngine.getBinaries(); } catch { bins = null; }
-    const ffmpeg = bins?.ffmpeg || null;
+  // 派生图按需生成：同一张图同一档位只跑一次，全局并发受限。
+  // 导入时不再批量解码——浏览器渲染到哪张，才为哪张生成缩略图。
+  #pendingDerived = new Map();
+  #activeDerived = 0;
+  #derivedWaiters = [];
 
-    await mapWithConcurrency(queue, PREVIEW_CONCURRENCY, async ({ record, realPath, format }) => {
-      let embeddedJpeg = null;
-      if (format === 'raw' && ffmpeg) {
-        try {
-          const stat = await fsp.stat(realPath);
-          if (stat.size <= 512 * 1024 * 1024) {
-            const buffer = await fsp.readFile(realPath);
-            embeddedJpeg = extractEmbeddedJpeg(buffer)?.buffer || null;
-            if (!record.width || !record.height) {
-              const dimensions = embeddedJpeg ? jpegDimensions(embeddedJpeg) : null;
-              if (dimensions) this.store.update(record.id, { width: dimensions.width, height: dimensions.height });
-            }
-          }
-        } catch { embeddedJpeg = null; }
-      }
-      const result = await buildPreviews({
-        ffmpeg,
-        imageId: record.id,
-        imagePath: realPath,
-        format,
-        embeddedJpeg,
-        cacheDir: this.cacheDir
-      });
-      this.store.update(record.id, {
-        thumb_path: result.thumb,
-        preview_path: result.preview,
-        preview_note: result.note
-      });
-      if (onProgress) onProgress({ phase: 'preview' });
+  async #limitDerived(task) {
+    if (this.#activeDerived >= PREVIEW_CONCURRENCY) {
+      await new Promise(resolve => this.#derivedWaiters.push(resolve));
+    }
+    this.#activeDerived += 1;
+    try { return await task(); }
+    finally {
+      this.#activeDerived -= 1;
+      const next = this.#derivedWaiters.shift();
+      if (next) next();
+    }
+  }
+
+  async #ffmpegPath() {
+    try {
+      const bins = await this.mediaEngine.getBinaries();
+      return bins?.ffmpeg || null;
+    } catch { return null; }
+  }
+
+  /** 需要时生成缩略图或预览图，返回可直接流式读取的本地路径；生成不了返回 null。 */
+  async ensureDerived(id, variant) {
+    if (variant !== 'thumb' && variant !== 'preview') throw new Error('无效的预览类型');
+    if (typeof id !== 'string' || !/^img_[0-9a-f]{32}$/.test(id)) return null;
+    const key = `${id}:${variant}`;
+    const running = this.#pendingDerived.get(key);
+    if (running) return running;
+    const task = this.#limitDerived(() => this.#buildDerived(id, variant));
+    this.#pendingDerived.set(key, task);
+    try { return await task; } finally { this.#pendingDerived.delete(key); }
+  }
+
+  async #buildDerived(id, variant) {
+    const row = this.store.get(id);
+    if (!row) return null;
+    const expected = derivedPath({
+      cacheDir: this.cacheDir,
+      variant,
+      imageId: row.id,
+      orientation: effectiveOrientation(row.format, row.orientation)
     });
+    const cached = variant === 'thumb' ? row.thumb_path : row.preview_path;
+    const exists = (file) => (file ? fsp.access(file).then(() => true).catch(() => false) : Promise.resolve(false));
+    if (cached === expected && await exists(cached)) return cached;
+    // 方向后缀决定了缓存是否仍然有效：竖拍照片的旧缓存（未旋转）会被忽略并重建
+    if (await exists(expected)) {
+      this.store.update(row.id, variant === 'thumb' ? { thumb_path: expected } : { preview_path: expected });
+      return expected;
+    }
+
+    // 已知生成不了的情形直接放弃，避免每张卡片都重复调用 ffmpeg
+    if (row.preview_note === 'heic_unsupported') return null;
+    if (variant === 'preview' && row.preview_note && row.preview_note !== 'thumb_failed') return null;
+
+    const ffmpeg = await this.#ffmpegPath();
+    if (!ffmpeg) return null;
+
+    let embeddedJpeg = null;
+    if (row.format === 'raw') {
+      try {
+        const stat = await fsp.stat(row.file_path);
+        if (stat.size <= 512 * 1024 * 1024) {
+          const buffer = await fsp.readFile(row.file_path);
+          embeddedJpeg = extractEmbeddedJpeg(buffer)?.buffer || null;
+          if ((!row.width || !row.height) && embeddedJpeg) {
+            const dimensions = jpegDimensions(embeddedJpeg);
+            if (dimensions) this.store.update(row.id, { width: dimensions.width, height: dimensions.height });
+          }
+        }
+      } catch { embeddedJpeg = null; }
+    }
+
+    const result = await buildPreviews({
+      ffmpeg,
+      imageId: row.id,
+      imagePath: row.file_path,
+      format: row.format,
+      embeddedJpeg,
+      cacheDir: this.cacheDir,
+      orientation: row.orientation,
+      target: variant
+    });
+
+    const update = {};
+    if (result.thumb) update.thumb_path = result.thumb;
+    if (result.preview) update.preview_path = result.preview;
+    if (result.note) update.preview_note = result.note;
+    else if (variant === 'thumb' && row.preview_note === 'thumb_failed') update.preview_note = null;
+    if (Object.keys(update).length) this.store.update(row.id, update);
+    return variant === 'thumb' ? (result.thumb || null) : (result.preview || null);
   }
 
   /** 供选中项处理使用：按 id 返回图片 DTO。 */
@@ -446,6 +575,30 @@ export class ImageService {
 
   dissolveStack(id) {
     this.store.dissolveStack(id);
+    return { success: true };
+  }
+
+  // ---- 相册（图片分类）管理：新建 / 重命名 / 删除都只操作图片库那一侧 ----
+
+  listFolders() {
+    return this.db.imageFolders.getFolderTree();
+  }
+
+  createFolder({ name, parentId = null } = {}) {
+    if (typeof name !== 'string' || !name.trim()) throw new Error('分类名称不能为空');
+    if (parentId && !this.db.imageFolders.get(parentId)) throw new Error('父分类不属于图片库');
+    return this.db.imageFolders.createFolder(name.trim(), parentId || null);
+  }
+
+  renameFolder(id, name) {
+    if (typeof name !== 'string' || !name.trim()) throw new Error('分类名称不能为空');
+    const folder = this.db.imageFolders.renameFolder(id, name);
+    if (!folder) throw new Error('分类不存在或不属于当前素材库');
+    return folder;
+  }
+
+  deleteFolder(id) {
+    this.db.imageFolders.deleteFolder(id);
     return { success: true };
   }
 

@@ -161,69 +161,14 @@ function renderVideoModals(vm) {
 
             // Tab 1: Visual Browser
             importTab === 'browse' && h('div', { style: { display: 'flex', flexDirection: 'column', gap: '10px', flex: 1, overflow: 'hidden' } },
-              browserData && h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '6px' } },
-                (browserData.drive_roots || []).map((d, i) =>
-                  h('button', {
-                    key: 'drive_' + i,
-                    disabled: isImporting,
-                    style: { ...buttonSecondaryStyle, padding: '3px 8px', fontSize: '11px' },
-                    onClick: () => loadBrowseDir(d.path)
-                  }, Icon.hardDrive({ size: 12 }), d.name)
-                ),
-                (browserData.quick_places || []).map((p, i) =>
-                  h('button', {
-                    key: 'quick_' + i,
-                    disabled: isImporting,
-                    style: { ...buttonSecondaryStyle, padding: '3px 8px', fontSize: '11px' },
-                    onClick: () => loadBrowseDir(p.path)
-                  }, Icon.folder({ size: 12 }), p.name)
-                )
-              ),
+              renderBrowserShortcuts({ data: browserData, disabled: isImporting, secondaryStyle: buttonSecondaryStyle, onNavigate: loadBrowseDir }),
 
-              browserData && h('div', {
-                style: {
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                  padding: '6px 10px',
-                  backgroundColor: 'var(--dsw-alias-bg-layer-2)',
-                  borderRadius: '5px',
-                  border: '1px solid var(--dsw-alias-border-l1)',
-                  fontSize: '12px'
-                }
-              },
-                browserData.parent_path && h('button', {
-                  disabled: isImporting,
-                  style: { ...buttonSecondaryStyle, padding: '2px 6px', fontSize: '11px' },
-                  onClick: () => loadBrowseDir(browserData.parent_path)
-                }, Icon.arrowUp({ size: 12 }), '上一级'),
-                h('span', { style: { color: 'var(--dsw-alias-label-secondary)' } }, '当前目录:'),
-                h('span', {
-                  style: {
-                    fontWeight: 600,
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    whiteSpace: 'nowrap',
-                    flex: 1
-                  }
-                }, browserData.current_path)
-              ),
+              renderBrowserPathBar({ data: browserData, disabled: isImporting, secondaryStyle: buttonSecondaryStyle, onNavigate: loadBrowseDir }),
 
               // File & Folder Explorer View
-              h('div', {
-                style: {
-                  flex: 1,
-                  minHeight: isMobile ? '160px' : '220px',
-                  maxHeight: '320px',
-                  overflowY: 'auto',
-                  border: '1px solid var(--dsw-alias-border-l1)',
-                  borderRadius: '6px',
-                  backgroundColor: 'var(--dsw-alias-bg-base)',
-                  padding: '6px'
-                }
-              },
+              h('div', { style: browserPanelStyle(isMobile) },
                 browserLoading
-                  ? h('div', { style: { padding: '20px', textAlign: 'center', color: 'var(--dsw-alias-label-secondary)', fontSize: '12px' } }, '正在读取目录...')
+                  ? renderBrowserEmpty('正在读取目录...')
                   : browserData
                     ? h('div', { style: { display: 'flex', flexDirection: 'column', gap: '2px' } },
                         (browserData.folders || []).length > 0 && h('div', {
@@ -237,13 +182,14 @@ function renderVideoModals(vm) {
                         ),
                         (browserData.folders || []).map(folder => {
                           const selected=selectedBrowserFolders.has(folder.path);
-                          return h('div',{key:folder.path,style:{minHeight:'38px',padding:'0 4px',borderRadius:'4px',display:'flex',alignItems:'center',gap:'8px',backgroundColor:selected?'var(--dsw-alias-bg-layer-2)':'transparent',border:selected?'1px solid var(--dsw-alias-border-l2)':'1px solid transparent',fontSize:'13px'}},
-                            h('input',{type:'checkbox','aria-label':`选择文件夹 ${folder.name}`,checked:selected,disabled:isImporting,onChange:()=>toggleBrowserFolder(folder.path),style:{cursor:'pointer',flexShrink:0}}),
-                            h('button',{type:'button',disabled:isImporting,style:{...buttonSecondaryStyle,padding:'6px 10px',minHeight:'38px',fontSize:'13px',flex:1,textAlign:'left',display:'inline-flex',alignItems:'center',justifyContent:'space-between'},onClick:()=>loadBrowseDir(folder.path)},
-                              h('span',{style:{display:'inline-flex',alignItems:'center',gap:'6px',minWidth:0}},Icon.folder({size:14,color:'var(--dsw-alias-label-secondary)'}),folder.name),
-                              h('span',{style:{display:'inline-flex',alignItems:'center',gap:'3px',fontSize:'11px',color:'var(--dsw-alias-label-secondary)'}},'进入',Icon.chevronRight({size:11}))
-                            )
-                          );
+                          return renderBrowserFolderRow({
+                            folder,
+                            disabled: isImporting,
+                            secondaryStyle: buttonSecondaryStyle,
+                            active: selected,
+                            onEnter: loadBrowseDir,
+                            leading: h('input',{type:'checkbox','aria-label':`选择文件夹 ${folder.name}`,checked:selected,disabled:isImporting,onChange:()=>toggleBrowserFolder(folder.path),style:{cursor:'pointer',flexShrink:0}})
+                          });
                         }),
                         // Video Files Header with Select All
                         (browserData.video_files || []).length > 0 && h('div', {
@@ -330,7 +276,7 @@ function renderVideoModals(vm) {
                           );
                         }),
                         (browserData.folders.length === 0 && browserData.video_files.length === 0) &&
-                          h('div', { style: { padding: '20px', textAlign: 'center', color: 'var(--dsw-alias-label-secondary)', fontSize: '12px' } }, '当前目录无视频或子文件夹')
+                          renderBrowserEmpty('当前目录无视频或子文件夹')
                       )
                     : null
               ),

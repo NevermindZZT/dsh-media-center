@@ -1,4 +1,6 @@
 // 图片库：目录树、卡片网格、堆叠/RAW 切换、三档标记、连拍重算与删除确认。
+const IMAGE_PAGE_SIZE = 120;
+
 function ImageLibraryWorkbench({ isMobile, styles }) {
   const { inputStyle, buttonPrimaryStyle, buttonSecondaryStyle, modalOverlayStyle, modalCardStyle } = styles;
   const [folders, setFolders] = useState([]);
@@ -24,6 +26,11 @@ function ImageLibraryWorkbench({ isMobile, styles }) {
   const [menuFolderId, setMenuFolderId] = useState(null);
   const [collapsedFolderIds, setCollapsedFolderIds] = useState(new Set());
   const [folderDialog, setFolderDialog] = useState(null);
+  const [showImportModal, setShowImportModal] = useState(false);
+  const [importTab, setImportTab] = useState('browse');
+  const [importDirSelection, setImportDirSelection] = useState(new Set());
+  // 与视频库共用同一个目录浏览器（驱动器 / 快速位置 / 路径栏 / 列表），保证两处导入体验一致
+  const { browserData: importBrowser, browserLoading: importBrowserLoading, navigate: navigateImportDir } = useDirectoryBrowser();
 
   const openFolderDialog = (mode, node) => {
     setMenuFolderId(null);
@@ -72,17 +79,18 @@ function ImageLibraryWorkbench({ isMobile, styles }) {
     } catch (e) { setError(e.message); }
   };
 
-  const loadImages = async ({ resetOffset = true } = {}) => {
+  const loadImages = async ({ append = false } = {}) => {
     setLoading(true); setError('');
     try {
       const params = new URLSearchParams();
       if (selectedFolderId) params.set('folder_id', selectedFolderId);
       if (query) params.set('query', query);
       if (ratingFilter) params.set('rating', ratingFilter);
-      params.set('limit', '120');
-      if (!resetOffset) params.set('offset', '0');
+      params.set('limit', String(IMAGE_PAGE_SIZE));
+      if (append) params.set('offset', String(cards.length));
       const data = await call(`/api/media-center/images?${params.toString()}`);
-      setCards(data.cards || []);
+      const incoming = data.cards || [];
+      setCards(prev => (append ? [...prev, ...incoming] : incoming));
       setTotalCards(data.total_cards || 0);
     } catch (e) { setError(e.message); }
     finally { setLoading(false); }
@@ -143,16 +151,52 @@ function ImageLibraryWorkbench({ isMobile, styles }) {
     });
   };
 
-  const runImport = async () => {
-    if (!importPath.trim()) { setError('请填写要导入的目录绝对路径'); return; }
+  const findFolderNode = (nodes, id) => {
+    for (const node of nodes || []) {
+      if (node.id === id) return node;
+      const hit = findFolderNode(node.children, id);
+      if (hit) return hit;
+    }
+    return null;
+  };
+  const targetFolder = selectedFolderId ? findFolderNode(folders, selectedFolderId) : null;
+  const targetFolderEmpty = !!targetFolder && !targetFolder.source_dir_path
+    && (targetFolder.imageCount || 0) === 0 && !(targetFolder.children || []).length;
+
+  const openImportModal = () => {
+    setShowImportModal(true);
+    setImportTab('browse');
+    setImportDirSelection(new Set());
+    setError(''); setNotice('');
+    navigateImportDir(null);
+  };
+
+  const toggleImportDir = (dirPath) => {
+    setImportDirSelection(prev => {
+      const next = new Set(prev);
+      if (next.has(dirPath)) next.delete(dirPath); else next.add(dirPath);
+      return next;
+    });
+  };
+
+  const runImport = async (explicitPaths) => {
+    const list = (Array.isArray(explicitPaths) ? explicitPaths : [explicitPaths])
+      .map(item => String(item || '').trim())
+      .filter(Boolean);
+    if (!list.length) { setError('请选择要导入的目录'); return; }
     setImporting(true); setError(''); setNotice('');
     try {
       const data = await call('/api/media-center/images/import', {
         method: 'POST',
-        body: { directory_path: importPath.trim(), folder_id: selectedFolderId || null }
+        body: { directory_paths: list, folder_id: selectedFolderId || null }
       });
-      setNotice(`导入 ${data.imported} 张，跳过重复 ${data.duplicated} 张，自动堆叠 ${data.stacks} 组`);
-      await loadFolders(); await loadImages();
+      setShowImportModal(false);
+      setImportDirSelection(new Set());
+      setNotice(`导入 ${data.imported} 张（${list.length} 个目录），跳过重复 ${data.duplicated} 张，自动堆叠 ${data.stacks} 组`
+        + (data.adopted_parent ? '，已并入当前相册' : ''));
+      await loadFolders();
+      if (!selectedFolderId && data.root_folder_id) setSelectedFolderId(data.root_folder_id);
+      await loadImages();
     } catch (e) { setError(e.message); }
     finally { setImporting(false); }
   };
@@ -312,15 +356,20 @@ function ImageLibraryWorkbench({ isMobile, styles }) {
       }
     },
       h('div', { style: { padding: 8, display: 'flex', flexDirection: 'column', gap: 6 } },
-        h('input', {
-          style: { ...inputStyle, fontSize: 12 },
-          placeholder: '导入目录绝对路径',
-          value: importPath,
-          onChange: event => setImportPath(event.target.value)
-        }),
-        h('button', { style: { ...buttonPrimaryStyle, width: '100%' }, disabled: importing, onClick: runImport },
+        h('button', {
+          style: { ...buttonPrimaryStyle, width: '100%', justifyContent: 'center' },
+          disabled: importing,
+          onClick: openImportModal
+        },
+          Icon.upload({ size: 13, color: '#ffffff' }),
           importing ? '导入中…' : '导入图片目录'),
-
+        h('button', {
+          style: { ...buttonSecondaryStyle, width: '100%', justifyContent: 'center' },
+          disabled: importing,
+          onClick: () => openFolderDialog('create')
+        },
+          Icon.plus({ size: 13 }),
+          '新建相册')
       ),
       h('div', {
         style: {
@@ -377,30 +426,39 @@ function ImageLibraryWorkbench({ isMobile, styles }) {
         style: { fontSize: 12, color: error ? '#dc2626' : '#16a34a' }
       }, error || notice),
 
+      h('div', { style: { flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', gap: 8 } },
       h('div', {
         style: {
-          flex: 1, minHeight: 0, overflowY: 'auto', display: 'grid', gap: 8,
-          gridTemplateColumns: `repeat(auto-fill, minmax(${isMobile ? 110 : 150}px, 1fr))`, alignContent: 'start'
+          flex: 1, minHeight: 0, overflowY: 'auto', display: 'flex', flexWrap: 'wrap',
+          gap: 8, alignContent: 'flex-start'
         }
       },
         loading && h('div', { style: { fontSize: 12, color: 'var(--dsw-alias-label-secondary)' } }, '加载中…'),
         cards.map(card => h('div', {
           key: card.card_id,
-          style: { ...cardStyle, borderColor: selectedIds.has(card.cover.id) ? '#2563eb' : 'var(--dsw-alias-border-l1)' },
+          style: {
+            ...cardStyle,
+            // 用 flex 布局而不是 grid 自动行：grid 的 auto 行会按内容最小高度收缩，
+            // 导致 aspect-ratio 的缩略图被卡片裁掉、文件名看不到。
+            flex: `1 1 ${isMobile ? 120 : 150}px`,
+            minWidth: isMobile ? 110 : 140,
+            maxWidth: isMobile ? 190 : 240,
+            borderColor: selectedIds.has(card.cover.id) ? '#2563eb' : 'var(--dsw-alias-border-l1)'
+          },
           onClick: () => openDetail(card.cover.id)
         },
-          h('div', { style: { position: 'relative', paddingTop: '75%', backgroundColor: 'var(--dsw-alias-bg-layer-2)' } },
-            card.cover.thumb_url
-              ? h('img', {
-                src: card.cover.thumb_url, loading: 'lazy', alt: card.cover.file_name,
-                style: { position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }
-              })
-              : h('div', {
-                style: {
-                  position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center',
-                  fontSize: 11, color: 'var(--dsw-alias-label-secondary)', padding: 6, textAlign: 'center'
-                }
-              }, card.cover.preview_note || '暂无预览'),
+          h('div', { style: { position: 'relative', width: '100%', aspectRatio: '4 / 3', overflow: 'hidden', backgroundColor: 'var(--dsw-alias-bg-layer-2)' } },
+            h('div', {
+              style: {
+                position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center',
+                fontSize: 11, color: 'var(--dsw-alias-label-secondary)', padding: 6, textAlign: 'center'
+              }
+            }, card.cover.preview_note === 'heic_unsupported' ? 'HEIC 暂无预览' : '暂无预览'),
+            h('img', {
+              src: card.cover.thumb_url, loading: 'lazy', alt: card.cover.file_name,
+              onError: event => { event.currentTarget.style.display = 'none'; },
+              style: { position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }
+            }),
             h('span', {
               style: {
                 position: 'absolute', top: 4, left: 4, width: 12, height: 12, borderRadius: 3,
@@ -421,21 +479,39 @@ function ImageLibraryWorkbench({ isMobile, styles }) {
               }
             })
           ),
-          h('div', { style: { padding: '4px 6px', fontSize: 11, color: 'var(--dsw-alias-label-secondary)' } },
+          h('div', { style: { padding: '5px 7px 6px', display: 'flex', flexDirection: 'column', gap: 2, minHeight: 40 } },
             h('div', {
-              style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: 'var(--dsw-alias-label-primary)' }
+              title: card.cover.file_name,
+              style: { fontSize: 11.5, fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: 'var(--dsw-alias-label-primary)' }
             }, card.cover.file_name),
-            h('div', null, [card.cover.format?.toUpperCase(), card.cover.captured_at?.slice(0, 16).replace('T', ' ')].filter(Boolean).join(' · '))
+            h('div', {
+              style: { fontSize: 10.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: 'var(--dsw-alias-label-secondary)' }
+            }, [card.cover.format?.toUpperCase(), card.cover.captured_at?.slice(0, 16).replace('T', ' ')].filter(Boolean).join(' · '))
           )
         ))
+      ),
+      h('div', { style: { display: 'flex', justifyContent: 'center', alignItems: 'center', gap: 8, flexShrink: 0 } },
+        cards.length < totalCards
+          ? h('button', {
+            style: { ...buttonSecondaryStyle, minWidth: 220 },
+            disabled: loading,
+            onClick: () => loadImages({ append: true })
+          }, loading ? '加载中…' : `加载更多（已加载 ${cards.length} / ${totalCards} 张卡片）`)
+          : totalCards > 0 && h('span', { style: { fontSize: 11, color: 'var(--dsw-alias-label-secondary)' } }, `已加载全部 ${totalCards} 张卡片`)
+      )
       )
     ),
 
-    detail && h('aside', {
+    detail && h('div', {
+      role: 'complementary',
+      'aria-label': '图片详情',
       style: {
-        width: isMobile ? 220 : 380, flexShrink: 0, border: '1px solid var(--dsw-alias-border-l1)',
-        borderRadius: 8, backgroundColor: 'var(--dsw-alias-bg-layer-1)', display: 'flex',
-        flexDirection: 'column', overflow: 'hidden'
+        position: 'fixed', top: 0, right: 0, bottom: 0, zIndex: 2600,
+        width: isMobile ? '100vw' : 400,
+        borderLeft: '1px solid var(--dsw-alias-border-l2)',
+        backgroundColor: 'var(--dsw-alias-bg-layer-1)',
+        boxShadow: '-16px 0 40px rgba(0,0,0,0.35)',
+        display: 'flex', flexDirection: 'column', overflow: 'hidden'
       }
     },
       h('div', { style: { padding: 8, display: 'flex', gap: 6, alignItems: 'center', borderBottom: '1px solid var(--dsw-alias-border-l1)' } },
@@ -538,9 +614,145 @@ function ImageLibraryWorkbench({ isMobile, styles }) {
       )
     ),
 
+    showImportModal && renderAssetImportDialog({
+      isMobile,
+      overlayStyle: modalOverlayStyle,
+      cardStyle: modalCardStyle,
+      ariaLabel: '导入图片目录',
+      children: h(React.Fragment, null,
+        h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px' } },
+          h('div', { style: { display: 'flex', alignItems: 'center', gap: '8px' } },
+            Icon.image({ size: 18, color: '#3b82f6' }),
+            h('h3', { style: { margin: 0, fontSize: '15px', fontWeight: 600 } }, '导入图片目录')
+          ),
+          renderImportMethodTabs({
+            active: importTab,
+            onSelect: setImportTab,
+            disabled: importing,
+            secondaryStyle: buttonSecondaryStyle,
+            primaryStyle: buttonPrimaryStyle
+          })
+        ),
+
+        h('div', {
+          style: {
+            padding: '6px 10px',
+            backgroundColor: 'rgba(37, 99, 235, 0.08)',
+            border: '1px solid rgba(37, 99, 235, 0.25)',
+            borderRadius: '5px',
+            fontSize: '11px',
+            color: 'var(--dsw-alias-label-primary)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between'
+          }
+        },
+          h('div', { style: { display: 'flex', alignItems: 'center', gap: '6px' } },
+            h('span', { style: { color: '#3b82f6', fontWeight: 600 } }, '归属分类:'),
+            h('span', null, targetFolder
+              ? (targetFolderEmpty
+                ? `相册「${targetFolder.name}」（空）：导入单个目录时，该目录的子文件夹直接成为相册下的分类`
+                : `将作为「${targetFolder.name}」的子相册导入，每个目录各建一个子分类`)
+              : '根目录：每个目录各建一个顶级相册')
+          ),
+          h('span', { style: { color: 'var(--dsw-alias-label-secondary)', fontSize: '10px' } },
+            selectedFolderId ? '在左侧点击其他分类可切换' : ''
+          )
+        ),
+
+        importing && h('div', {
+          style: {
+            padding: '8px 12px',
+            backgroundColor: 'rgba(234, 179, 8, 0.12)',
+            border: '1px solid rgba(234, 179, 8, 0.3)',
+            borderRadius: '5px',
+            color: '#eab308',
+            fontSize: '12px',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '8px'
+          }
+        },
+          Icon.loader({ size: 14, color: '#eab308' }),
+          `正在导入，请稍候… 当前目录文件较多时需要一点时间`
+        ),
+
+        importTab === 'browse' && h('div', { style: { display: 'flex', flexDirection: 'column', gap: '10px', flex: 1, overflow: 'hidden' } },
+          renderBrowserShortcuts({ data: importBrowser, disabled: importing, secondaryStyle: buttonSecondaryStyle, onNavigate: navigateImportDir }),
+          renderBrowserPathBar({ data: importBrowser, disabled: importing, secondaryStyle: buttonSecondaryStyle, onNavigate: navigateImportDir }),
+          h('div', { style: browserPanelStyle(isMobile) },
+            importBrowserLoading
+              ? renderBrowserEmpty('正在读取目录...')
+              : importBrowser
+                ? h('div', { style: { display: 'flex', flexDirection: 'column', gap: '2px' } },
+                    (importBrowser.folders || []).map(folder => {
+                      const picked = importDirSelection.has(folder.path);
+                      return renderBrowserFolderRow({
+                        folder,
+                        disabled: importing,
+                        secondaryStyle: buttonSecondaryStyle,
+                        active: picked,
+                        onEnter: navigateImportDir,
+                        leading: h('input', {
+                          type: 'checkbox',
+                          'aria-label': `选择目录 ${folder.name}`,
+                          checked: picked,
+                          disabled: importing,
+                          onChange: () => toggleImportDir(folder.path),
+                          style: { cursor: 'pointer', flexShrink: 0 }
+                        })
+                      });
+                    }),
+                    !(importBrowser.folders || []).length && renderBrowserEmpty('当前目录没有子文件夹，可直接导入此目录')
+                  )
+                : null
+          ),
+          h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px' } },
+            h('div', { style: { fontSize: '12px', color: 'var(--dsw-alias-label-secondary)' } },
+              importDirSelection.size
+                ? `已勾选 ${importDirSelection.size} 个目录，将依次导入`
+                : '勾选多个目录可一次导入，也可以直接导入当前目录'),
+            h('div', { style: { display: 'flex', gap: '8px' } },
+              h('button', { style: buttonSecondaryStyle, disabled: importing, onClick: () => setShowImportModal(false) }, '取消'),
+              h('button', {
+                style: buttonPrimaryStyle,
+                disabled: importing || (!importDirSelection.size && !importBrowser),
+                onClick: () => runImport(importDirSelection.size ? [...importDirSelection] : [importBrowser?.current_path])
+              },
+                importing ? Icon.loader({ size: 13, color: '#fff' }) : Icon.upload({ size: 13 }),
+                importing
+                  ? '导入处理中...'
+                  : (importDirSelection.size ? `导入所选目录 (${importDirSelection.size})` : '导入当前目录'))
+            )
+          )
+        ),
+
+        importTab === 'manual' && h('div', { style: { display: 'flex', flexDirection: 'column', gap: '12px' } },
+          h('div', { style: { fontSize: '12px', color: 'var(--dsw-alias-label-secondary)' } },
+            '输入要导入的本地文件夹绝对路径。系统会按多级子目录组织图片，并自动识别 RAW+JPEG 配对与连拍。'),
+          h('input', {
+            type: 'text',
+            value: importPath,
+            disabled: importing,
+            style: { ...inputStyle, width: '100%' },
+            placeholder: '例如 D:\\照片\\甘南旅游',
+            onChange: event => setImportPath(event.target.value)
+          }),
+          h('div', { style: { display: 'flex', justifyContent: 'flex-end', gap: '8px' } },
+            h('button', { style: buttonSecondaryStyle, disabled: importing, onClick: () => setShowImportModal(false) }, '取消'),
+            h('button', { style: buttonPrimaryStyle, disabled: importing, onClick: () => runImport([importPath]) },
+              importing ? Icon.loader({ size: 13, color: '#fff' }) : Icon.upload({ size: 13 }),
+              importing ? '导入处理中...' : '开始导入')
+          )
+        )
+      )
+    }),
+
     folderDialog && h('div', { style: modalOverlayStyle },
       h('div', { style: { ...modalCardStyle, width: 340 } },
-        h('h3', { style: { margin: '0 0 8px', fontSize: 14 } }, folderDialog.mode === 'create' ? '新建子分类' : '重命名分类'),
+        h('h3', { style: { margin: '0 0 8px', fontSize: 14 } }, folderDialog.mode === 'create'
+          ? (folderDialog.parentId ? '新建子相册' : '新建相册')
+          : '重命名分类'),
         h('input', {
           autoFocus: true,
           style: { ...inputStyle, width: '100%' },
