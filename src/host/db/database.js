@@ -6,11 +6,14 @@ import { backupIfDue } from './backup.js';
 import { FolderRepository } from './repositories/folder-repository.js';
 import { SettingsRepository } from './repositories/settings-repository.js';
 import { VideoRepository } from './repositories/video-repository.js';
+import { adoptLegacyMediaCenterDir } from './data-dir.js';
 
 export class VideoDatabase {
   constructor(options = {}) {
     this.workspaceRoot = options.workspaceRoot || process.cwd();
-    this.dbDir = path.join(this.workspaceRoot, '.dsh-media-center');
+    // 生产入口传入 dataDir（位于 DSH_HOME 下），与启动方式/工作目录解耦；
+    // 仅传 workspaceRoot 的调用（测试与库用法）仍使用 <workspaceRoot>/.dsh-media-center。
+    this.dbDir = options.dataDir ? path.resolve(options.dataDir) : path.join(this.workspaceRoot, '.dsh-media-center');
     this.legacyDbDir = path.join(this.workspaceRoot, '.dsh-video-manager');
     this.cacheDir = path.join(this.dbDir, 'cache');
     this.storyboardsDir = path.join(this.cacheDir, 'storyboards');
@@ -23,6 +26,15 @@ export class VideoDatabase {
     this.backupsDir = path.join(this.dbDir, 'backups');
     this.enableBackups = options.backups !== false;
 
+    if (options.dataDir && !this.customDbPath) {
+      const adopted = adoptLegacyMediaCenterDir({ dbDir: this.dbDir, candidates: options.legacyDirs });
+      if (adopted) {
+        const detail = adopted.mode === 'moved'
+          ? 'moved with cache'
+          : `copied database only (${adopted.reason}); legacy cache stays at ${adopted.source}`;
+        console.log(`[MediaCenter] Adopted existing library from ${adopted.source} (${adopted.score} records, ${detail})`);
+      }
+    }
     this.migrateLegacyData();
     this.ensureDirs();
     this.initDb();

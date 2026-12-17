@@ -3,6 +3,7 @@ import { ShotAnalysisService } from './src/host/ai/shot-analysis-service.js';
 import { VideoAiAnalyzer } from './src/host/ai/video-analyzer.js';
 import { createMediaCenterApiHandler } from './src/host/api/router.js';
 import { VideoDatabase } from './src/host/db/database.js';
+import { resolveMediaCenterDataDir } from './src/host/db/data-dir.js';
 import { EditingWorkflow } from './src/host/edit/editing-workflow.js';
 import { ProjectExporter } from './src/host/export/project-exporter.js';
 import { MediaEngine } from './src/host/media/engine.js';
@@ -14,7 +15,11 @@ export const inject = ['tools', 'webServer', 'llm', 'attachments'];
 
 export function apply(ctx, config) {
   const workspaceRoot = process.cwd();
-  const db = new VideoDatabase({ workspaceRoot });
+  // 数据跟着 DSH_HOME 走，而不是跟着启动 DSH 时的进程工作目录走：
+  // 终端直接启动与 GUI 启动器（cwd 可能不同）必须看到同一份媒体库。
+  const dataDir = config?.dataDir || resolveMediaCenterDataDir();
+  const legacyDirs = Array.isArray(config?.legacyDirs) ? config.legacyDirs : undefined;
+  const db = new VideoDatabase({ workspaceRoot, dataDir, legacyDirs });
   const mediaEngine = new MediaEngine(db);
   const projectExporter = new ProjectExporter(db);
   const shotSearchService = new ShotSearchService(db);
@@ -54,6 +59,7 @@ export function apply(ctx, config) {
     return () => {
       try { disposeRoute(); } catch {}
       try { disposeTools(); } catch {}
+      try { db.db?.close(); } catch {}
     };
   });
 }

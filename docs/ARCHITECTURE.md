@@ -113,14 +113,14 @@ Host 端不再按技术分层平铺，而是按**功能模块**组织：每个�
 │  tools/register-tools.js ── 逐模块注册工具（约 30 行）                   │
 │                                                                          │
 │  core/    source-identity（素材指纹，唯一实现）· http · stream · errors   │
-│  db/      database.js（连接 + 迁移编排）· schema.js（唯一建表入口）      │
+│  db/      database.js（连接 + 迁移编排）· schema.js（建表）· data-dir.js（数据目录）│
 │  领域服务  media/（FFmpeg 引擎与导入作业）· ai/（多模态分析）             │
 │           music/（DSP 分析、档案、目录）· edit/（项目校验与编排）         │
 │           export/（工程导出）· search/（分镜检索）                       │
 └───────────────────────────────▲──────────────────────────────────────────┘
                                 │ 只读源文件 + 插件自有缓存
 ┌───────────────────────────────┴──────────────────────────────────────────┐
-│ 本地持久化：<Workspace>/.dsh-media-center/media_center.db                 │
+│ 本地持久化：<DSH_HOME>/media-center/media_center.db（与启动目录无关）    │
 │ 衍生缓存：cache/storyboards · keyframes · previews · music-features · exports │
 └──────────────────────────────────────────────────────────────────────────┘
 ```
@@ -184,21 +184,27 @@ DSH 的 client 是"一个包一个 bundle"，运行时无法 `require` 相对源
 ## 4. 核心数据模型与存储规范
 
 ### 4.1 目录组织与存储路径约定
-系统严格保持工程根目录的整洁，将所有生成的元数据与缓存资源收敛于隐式工作目录中：
+系统严格保持工程根目录的整洁，插件私有数据固定在 DSH 主目录下，不随 DSH 的启动目录漂移——
+终端直接启动、GUI 启动器、远程 attach 只要使用同一份 `DSH_HOME` / web profile，就读到同一份媒体库：
 
 ```text
-<WorkspaceRoot>/
-├── .dsh-media-center/           # 插件私有持久化目录 (已自动加入 .gitignore)
-│   ├── media_center.db            # SQLite 核心数据库文件 (node:sqlite)
-│   ├── backups/                   # 每日一份的数据库快照（保留最近 7 份）
-│   └── cache/                     # 二进制衍生文件缓存池
-│       ├── storyboards/           # 4x4 故事板雪碧图 ({video_id}_storyboard.jpg)
-│       ├── keyframes/             # 分镜代表性关键帧图片 ({video_id}_shot_{idx}.jpg)
-│       ├── images/                # 图片缩略图与预览图
-│       └── exports/               # 导出的剪辑工程目录及文件
-│           ├── 项目名_时间戳.fcpxml
-│           └── 项目名_时间戳.xml
+<DSH_HOME>/                      # 缺省 ~/.dsh；可用 DSH_MEDIA_CENTER_DATA_DIR 或 config.dataDir 覆盖
+└── media-center/                # 插件私有持久化目录（与进程 cwd 无关）
+    ├── media_center.db            # SQLite 核心数据库文件 (node:sqlite)
+    ├── backups/                   # 每日一份的数据库快照（保留最近 7 份）
+    └── cache/                     # 二进制衍生文件缓存池
+        ├── storyboards/           # 4x4 故事板雪碧图 ({video_id}_storyboard.jpg)
+        ├── keyframes/             # 分镜代表性关键帧图片 ({video_id}_shot_{idx}.jpg)
+        ├── images/                # 图片缩略图与预览图
+        └── exports/               # 导出的剪辑工程目录及文件
+            ├── 项目名_时间戳.fcpxml
+            └── 项目名_时间戳.xml
 ```
+
+旧版本以 `<启动目录>/.dsh-media-center/` 存放数据（从主目录启动时即 `~/.dsh-media-center/`）。
+升级后固定目录尚无数据库时，`src/host/db/data-dir.js` 会从这些旧位置中挑选记录最多的一份自动接管：
+同盘直接移动数据库与缓存并改写库内绝对缓存路径；跨盘或目录被占用时只复制数据库，旧目录与缓存保持可用。
+空旧库不会被接管。`process.cwd()` 仅作为目录选择器的默认浏览起点保留在 `db.workspaceRoot`。
 
 `backups/` 由 `src/host/db/backup.js` 在启动时用 `VACUUM INTO` 生成一致性副本，
 间隔不足 20 小时则跳过，只保留最近 7 份。删除分类、改错归属这类事故无法从源文件恢复，

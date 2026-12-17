@@ -180,9 +180,9 @@ test('plugin entry binds save to the exact server-held project preview',async t=
   let saved, dispose; const defs=[], previews=new Map();
   EditingWorkflow.prototype.previewProject=function(project){const id=PREVIEW;previews.set(id,structuredClone(project));return {success:true,preview_id:id,project:structuredClone(project)};};
   EditingWorkflow.prototype.commitPreview=function({previewId,confirmed}){if(confirmed!==true||!previews.has(previewId))return {success:false};saved=structuredClone(previews.get(previewId));previews.delete(previewId);return {success:true,record:{id:PROJECT}};};
-  t.after(()=>{ EditingWorkflow.prototype.previewProject=originalPreview;EditingWorkflow.prototype.commitPreview=originalCommit;process.chdir(previous);dispose?.(); });
+  t.after(()=>{ EditingWorkflow.prototype.previewProject=originalPreview;EditingWorkflow.prototype.commitPreview=originalCommit;process.chdir(previous);dispose?.();fs.rmSync(root,{recursive:true,force:true}); });
   process.chdir(root);
-  apply({llm:{},attachments:{},webServer:{register:()=>()=>{}},tools:{register:d=>{defs.push(d);return()=>{};}},effect:fn=>{dispose=fn();}},{});
+  apply({llm:{},attachments:{},webServer:{register:()=>()=>{}},tools:{register:d=>{defs.push(d);return()=>{};}},effect:fn=>{dispose=fn();}},{dataDir:path.join(root,'media-center-data'),legacyDirs:[]});
   const project={schema_version:1,title:'trusted',rationale:'Agent authored',fps:{num:30,den:1},duration_frames:30,tracks:{video:[{id:'clip1',source:{id:'vid_a',duration_seconds:10},source_in_seconds:0,source_out_seconds:1,timeline_start_frame:0,timeline_end_frame:30,evidence:{shot_id:'shot_a'}}],music:[{id:'m0',source:{id:MUSIC,duration_seconds:5},source_in_seconds:0,source_out_seconds:1,timeline_start_frame:0,timeline_end_frame:30,rights:{status:'confirmed',scope:'个人分享',note:'用户声明'}}]}};
   const preview=defs.find(d=>d.name==='media_center_project_preview');
   const save=defs.find(d=>d.name==='media_center_project_save');

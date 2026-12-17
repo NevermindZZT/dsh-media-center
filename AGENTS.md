@@ -40,10 +40,11 @@
    - Client 端直接利用 DSH 宿主环境通过 `window.__ModuleLoader__` 注入的 `React`，不引入多余臃肿的外部 runtime，秒速加载，即装即用。
    - 唯一例外是 Windows 剪映需要的原生 `.prproj` 导出桥：可选依赖本机 Python 3 + `py-premiere`，缺失时必须明确提示，不得影响 FCPXML / Premiere XML 等 Node 原生导出。
 3. **数据存储路径规范**：
-   - 数据库默认文件：`<WorkspaceRoot>/.dsh-media-center/media_center.db`。从旧版 `.dsh-video-manager/` 升级时首次启动自动迁移数据与缓存，并更新缓存路径；旧目录保留备份。
-   - 衍生缓存默认目录：`<WorkspaceRoot>/.dsh-media-center/cache/`。
-   - 数据库快照目录：`<WorkspaceRoot>/.dsh-media-center/backups/`，启动时最多每天生成一份并保留最近 7 份（`db/backup.js`，`VACUUM INTO`）。禁止删除或缩短该保留策略而不告知用户：目录树与标注一旦误删无法从源文件恢复。
-   - 必须通过 `.gitignore` 将新旧数据目录完整排除，防止大体积二进制缓存污染 Git 仓库。
+   - 数据库默认文件：`<DSH_HOME>/media-center/media_center.db`（`DSH_HOME` 缺省为 `~/.dsh`；可用 `DSH_MEDIA_CENTER_DATA_DIR` 或插件配置 `dataDir` 覆盖）。**禁止再以 `process.cwd()` / 启动目录决定插件数据目录**：DSH 可能由终端、GUI 启动器或远程 attach 以不同 cwd 拉起，同一 profile 必须共享同一份媒体库。`process.cwd()` 只允许作为目录选择器的默认浏览起点（`workspaceRoot`），与数据存放位置无关。
+   - 固定目录尚无数据库时，首次启动由 `src/host/db/data-dir.js` 从旧的 `<cwd>/.dsh-media-center`、`~/.dsh-media-center` 中挑选记录最多的一份接管：同盘移动数据库与缓存并改写库内缓存路径（`storyboard_path` / `keyframe_path` / `thumb_path` / `preview_path`）；跨盘或目录被占用时只复制数据库并保留旧目录与缓存。旧版 `.dsh-video-manager/` 仍自动迁移，旧目录保留备份。
+   - 衍生缓存默认目录：`<DSH_HOME>/media-center/cache/`。
+   - 数据库快照目录：`<DSH_HOME>/media-center/backups/`，启动时最多每天生成一份并保留最近 7 份（`db/backup.js`，`VACUUM INTO`）。禁止删除或缩短该保留策略而不告知用户：目录树与标注一旦误删无法从源文件恢复。
+   - 仍需更新工作区 `.gitignore` 排除旧的 `.dsh-media-center/` 与 `.dsh-video-manager/`，防止旧目录残留污染 Git 仓库。
 4. **功能模块化与边界（核心结构约束）**：
    - Host 端按功能模块组织：`src/host/modules/{system,video,shot,music,project}/`，每个模块导出 `{ id, router, tools, describeError? }`。`api/router.js` 与 `tools/register-tools.js` 只做聚合，**禁止再往聚合层塞具体路由或工具定义**。
    - 跨功能共用的能力必须落在 `src/host/core/`（素材指纹 `source-identity`、HTTP、流式响应、用户可见文案白名单）。**严禁在单个模块里另写一份等价实现**——视频与音乐曾各写一套指纹规则，导致 NAS 重挂载的修复只落到一侧。

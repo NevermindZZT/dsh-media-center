@@ -186,16 +186,17 @@ scripts/build-client.mjs 零依赖拼接，生成单文件 client.js（npm run b
 
 ## 数据持久化与存储位置规范
 
-- **默认 SQLite 数据库文件**：`<WorkspaceRoot>/.dsh-media-center/media_center.db`
-- **每日数据库快照**：`<WorkspaceRoot>/.dsh-media-center/backups/media_center-<时间戳>.db`（启动时最多每天生成一份，保留最近 7 份；用 `VACUUM INTO` 生成一致性副本，误删分类或改错归属时可从这里找回目录结构与标注）
-- **缓存与临时工程**：`<WorkspaceRoot>/.dsh-media-center/cache/`
+- **默认 SQLite 数据库文件**：`<DSH_HOME>/media-center/media_center.db`（`DSH_HOME` 未设置时为 `~/.dsh`）。数据按 DSH 主目录存放，**不再依赖启动 DSH 时的进程工作目录**：无论是终端 `dsh web --no-open`、GUI 启动器还是远程 attach，只要使用同一份 DSH profile / `DSH_HOME`，媒体中心就读到同一份媒体库。
+- 可用环境变量 `DSH_MEDIA_CENTER_DATA_DIR` 或插件配置 `dataDir` 显式指定数据目录。目录选择器的「项目工作区」快捷入口仍取进程工作目录，只影响默认浏览起点，不影响数据存放位置。
+- **每日数据库快照**：`<DSH_HOME>/media-center/backups/media_center-<时间戳>.db`（启动时最多每天生成一份，保留最近 7 份；用 `VACUUM INTO` 生成一致性副本，误删分类或改错归属时可从这里找回目录结构与标注）
+- **缓存与临时工程**：`<DSH_HOME>/media-center/cache/`
   - `storyboards/`：故事板雪碧大图
   - `keyframes/`：代表性关键帧图片
   - `previews/`：浏览器兼容预览缓存
   - `music-features/`：音乐分析的可绘制波形/频段特征数据
   - `exports/`：默认导出的 `.prproj`、FCPXML 与 Premiere XML 工程文件；也可选择其他本机绝对目录
-- 从旧版 `dsh-video-manager` 升级时，首次启动会自动把 `.dsh-video-manager/` 的数据和缓存迁移到 `.dsh-media-center/`，并更新数据库中的缓存路径；旧目录保留作为备份，可确认无误后手动删除。
-- 插件会自动更新工作区的 `.gitignore`，忽略新旧数据目录，避免意外将二进制大缓存提交至 Git。
+- 旧版把数据放在 `<启动目录>/.dsh-media-center/`（从主目录直接启动时就是 `~/.dsh-media-center/`）。升级后固定目录尚无数据库时，首次启动会在这些旧位置（当前目录与用户主目录）中挑选记录最多的一份自动接管：同盘直接移动数据库与缓存并改写库内缓存路径；跨盘或目录暂时被占用时只复制数据库，旧目录和缓存保持原样。更早的 `dsh-video-manager` 的 `.dsh-video-manager/` 数据仍会自动迁移，旧目录保留作为备份。
+- 插件仍会自动更新工作区的 `.gitignore`，忽略旧的 `.dsh-media-center/` 与 `.dsh-video-manager/` 目录，避免旧目录残留误入 Git。
 
 ---
 
