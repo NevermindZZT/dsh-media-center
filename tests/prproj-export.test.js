@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import zlib from 'node:zlib';
 import { VideoDatabase } from '../src/host/db/database.js';
 import { ProjectExporter } from '../src/host/export/project-exporter.js';
 
@@ -37,4 +38,51 @@ test('native .prproj export writes a gzip project with a real timeline', { skip:
   const bytes = fs.readFileSync(result.file_path);
   assert.deepEqual([...bytes.subarray(0, 3)], [0x1f, 0x8b, 0x08]);
   assert.ok(bytes.length > 1000);
+});
+
+test('native .prproj export conforms variable frame rate clips instead of failing', { skip: !pythonReady || !ffmpegReady }, async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'media-center-prproj-vfr-'));
+  const firstPath = path.join(root, 'first.mp4');
+  const secondPath = path.join(root, 'second.mp4');
+  const videoPath = path.join(root, 'vfr.mp4');
+  const listPath = path.join(root, 'concat.txt');
+  const encode = (rate, duration, output) => spawnSync('ffmpeg', [
+    '-v', 'error', '-f', 'lavfi', '-i', `testsrc2=size=160x90:rate=${rate}:duration=${duration}`,
+    '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-preset', 'ultrafast', '-g', '30', '-bf', '0',
+    '-video_track_timescale', '90000', '-y', output
+  ], { stdio: 'ignore' }).status;
+  assert.equal(encode(30, '1', firstPath), 0);
+  assert.equal(encode(58, '1.5', secondPath), 0);
+  fs.writeFileSync(listPath, `file '${firstPath.replace(/\\/g, '/')}'\nfile '${secondPath.replace(/\\/g, '/')}'\n`);
+  assert.equal(spawnSync('ffmpeg', ['-v', 'error', '-f', 'concat', '-safe', '0', '-i', listPath, '-c', 'copy', '-y', videoPath], { stdio: 'ignore' }).status, 0);
+  const probe = spawnSync('python', ['-c', [
+    'import sys',
+    'from pathlib import Path',
+    'from py_premiere.models import media_import',
+    'try:',
+    '    media_import.read_mp4_info(Path(sys.argv[1]).read_bytes())',
+    'except NotImplementedError as exc:',
+    '    print(exc)'
+  ].join('\n'), videoPath], { encoding: 'utf8' });
+  assert.match(probe.stdout || '', /variable frame rate movies are not supported/);
+  const sourceBefore = fs.readFileSync(videoPath);
+
+  const db = new VideoDatabase({ workspaceRoot: root });
+  t.after(() => { db.db.close(); fs.rmSync(root, { recursive: true, force: true }); });
+  const video = db.upsertVideo({ file_path: videoPath, file_name: 'vfr.mp4', status: 'analyzed', duration: 2.5, width: 160, height: 90, fps: 46.8 });
+  const project = {
+    schema_version: 1, title: 'PR VFR Test', rationale: 'test', fps: { num: 25, den: 1 },
+    canvas: { width: 160, height: 90, aspect: '16:9' }, duration_frames: 63,
+    tracks: {
+      video: [{ id: 'v1', source: { id: video.id, duration_seconds: 2.5 }, source_in_seconds: 0, source_out_seconds: 2.5, timeline_start_frame: 0, timeline_end_frame: 62 }],
+      music: []
+    }
+  };
+  const result = await new ProjectExporter(db).exportPRProj(project, { destinationDir: path.join(root, 'out') });
+  const bytes = fs.readFileSync(result.file_path);
+  assert.deepEqual([...bytes.subarray(0, 3)], [0x1f, 0x8b, 0x08]);
+  const xml = zlib.gunzipSync(bytes).toString('utf8');
+  assert.match(xml, /<FrameRate>5292000000<\/FrameRate>/);
+  assert.match(xml, /<Duration>635040000000<\/Duration>/);
+  assert.deepEqual(fs.readFileSync(videoPath), sourceBefore);
 });
