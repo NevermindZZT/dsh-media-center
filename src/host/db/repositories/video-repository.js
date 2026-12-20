@@ -162,6 +162,14 @@ export class VideoRepository {
     return result.changes > 0;
   }
 
+  clearVideoStoryboard(videoId, expectedFilePath = null) {
+    const now = new Date().toISOString();
+    const result = expectedFilePath == null
+      ? this.db.prepare("UPDATE videos SET storyboard_path = NULL, storyboard_status = 'not_started', storyboard_error = NULL, updated_at = ? WHERE id = ?").run(now, videoId)
+      : this.db.prepare("UPDATE videos SET storyboard_path = NULL, storyboard_status = 'not_started', storyboard_error = NULL, updated_at = ? WHERE id = ? AND file_path = ?").run(now, videoId, expectedFilePath);
+    return result.changes > 0;
+  }
+
   setVideoStoryboard(videoId, expectedFilePath, storyboardPath) {
     const result = this.db.prepare(`UPDATE videos SET storyboard_path = ?, storyboard_status = 'ready', storyboard_error = NULL, updated_at = ? WHERE id = ? AND file_path = ?`)
       .run(storyboardPath,new Date().toISOString(),videoId,expectedFilePath);

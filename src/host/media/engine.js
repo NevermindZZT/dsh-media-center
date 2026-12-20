@@ -6,6 +6,12 @@ import os from 'node:os';
 import crypto from 'node:crypto';
 import { extractCaptureTime } from './capture-time.js';
 import { VideoImportJobManager } from './import-job-manager.js';
+import {
+  AUTO_STORYBOARD_MAX_MINUTES_KEY,
+  getAutoStoryboardMaxMinutes,
+  normalizeAutoStoryboardMaxMinutes,
+  shouldAutoGenerateStoryboard
+} from './auto-storyboard.js';
 
 function identityFromStat(stat){return {dev:String(stat.dev),ino:String(stat.ino),size:String(stat.size),mtimeNs:String(stat.mtimeNs),ctimeNs:String(stat.ctimeNs)};}
 function sourceIdentity(filePath){return identityFromStat(fs.statSync(filePath,{bigint:true}));}
@@ -45,10 +51,17 @@ export class MediaEngine {
         try{
           const video=this.db.getVideoById(row.id);
           if(!video||video.file_path!==row.file_path)continue;
-          if(video.storyboard_status==='generating')this.db.updateStoryboardState(video.id,'pending',null,video.file_path);
           if(video.storyboard_status==='ready'){
             const exists=video.storyboard_path?await fs.promises.access(video.storyboard_path).then(()=>true,()=>false):false;
             if(exists)continue;
+          }
+          // 超限视频不参与自动恢复；仍可由用户手动重新生成或触发 AI 分析。
+          if(!this.shouldAutoGenerateStoryboard(video)){
+            this.db.clearVideoStoryboard(video.id,video.file_path);
+            continue;
+          }
+          if(video.storyboard_status==='generating')this.db.updateStoryboardState(video.id,'pending',null,video.file_path);
+          if(video.storyboard_status==='ready'){
             this.db.updateStoryboardState(video.id,'pending','STORYBOARD_FILE_MISSING',video.file_path);
           }
           await this.generateStoryboard(video);
@@ -76,6 +89,20 @@ export class MediaEngine {
       available,
       reason: available ? null : '未检测到 ffmpeg 或 ffprobe，请在设置中指定可执行文件路径'
     };
+  }
+
+  getAutoStoryboardMaxMinutes() {
+    return getAutoStoryboardMaxMinutes(this.db);
+  }
+
+  setAutoStoryboardMaxMinutes(value) {
+    const minutes = normalizeAutoStoryboardMaxMinutes(value);
+    this.db.setSetting(AUTO_STORYBOARD_MAX_MINUTES_KEY, String(minutes));
+    return minutes;
+  }
+
+  shouldAutoGenerateStoryboard(video) {
+    return shouldAutoGenerateStoryboard(video, this.getAutoStoryboardMaxMinutes());
   }
 
   async detectCommand(name) {

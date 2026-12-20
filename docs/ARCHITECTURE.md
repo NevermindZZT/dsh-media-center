@@ -380,7 +380,9 @@ CREATE VIRTUAL TABLE IF NOT EXISTS video_shots_fts USING fts5(
    2. 扫描完成后固定 total 与 importable，避免把进行中的数量当成最终值
    3. 逐视频确认源文件未变化 → ffprobe → 立即写入 videos 表（列表可见）
       已存在记录跳过并计数 duplicates，不重复探测或覆盖已有元数据
-   4. 独立故事板队列以有限并发生成；只更新仍存在且 file_path 匹配的行
+   4. 时长超过 auto_storyboard_max_minutes（默认 2 分钟，0 为关闭自动生成）的
+      视频不进入自动故事板队列，直接置为 not_started 并计入 storyboard_skipped
+      其余视频进入独立故事板队列以有限并发生成；只更新仍存在且 file_path 匹配的行
       storyboard_status 为 pending/generating/ready/failed/not_started
    5. 任务进入 completed / completed_with_errors / failed，前端刷新列表
 ```
@@ -389,8 +391,9 @@ CREATE VIRTUAL TABLE IF NOT EXISTS video_shots_fts USING fts5(
 - **中断与继续**：`POST /import-jobs/:id` 请求中断，后台在扫描、入库和故事板队列间检查取消标记并转为 `cancelled`。客户端保留原始导入请求，可在悬浮进度中一键重发；去重使已入库项跳过，因此继续是安全的。任务过期或服务重启后也可从本地保留的请求重新开始。
 - **兼容预览**：浏览器通过完整 HEVC codec 串探测硬解能力；Main10 / 4:2:0 等硬件支持的档次直接播放原视频（不转码、不缓存），Rext / 4:2:2 / 4:4:4 等不支持档次显示“生成兼容预览”按钮，用户点击后才通过 FFmpeg 转码为 540p H.264/AAC 缓存（`cache/previews/`）。Host 首次检查时用 ffprobe 惰性补齐 `video_profile`、`pix_fmt` 并写入数据库。源文件只读；界面显示生成状态并在完成后自动切换播放地址。也可通过 `POST /videos/:id/open` 调用操作系统默认播放器打开原始文件，不转码、不复制。
 - **缓存管理**：`GET /cache` 统计故事板、兼容预览、关键帧和音乐特征占用；`POST /cache/clear` 支持只清理预览或一键清理全部衍生缓存。清理故事板目录时同步清空数据库中的故事板路径并重置状态，源视频不受影响。
+- **自动故事板时长阈值**：设置键 `auto_storyboard_max_minutes`（默认 2，范围 0–1440 分钟，`0` 表示导入后不自动生成；`src/host/media/auto-storyboard.js`）。导入新视频或为重复项补齐缺失故事板时，只有 `duration <= 上限 × 60` 才自动排队；超限项清空故事板引用并置 `not_started`，计入 `storyboard_skipped`（不记为失败，仍算导入完成）。用户手动重新生成、手动触发 AI 分析所需故事板不受限制。
 - **故事板超时与重试**：生成超时随视频时长放宽（最多 15 分钟），超时与 FFmpeg 失败分开记录；视频卡片菜单可强制重新生成。
-- **导入中断恢复**：服务重启后重试 `pending/generating` 故事板；`not_started` 表示迁移前的旧记录，不会全库重算。`ready` 但缓存文件已丢失的记录会重新生成。
+- **导入中断恢复**：服务重启后重试 `pending/generating` 故事板；`not_started`（含超限跳过与迁移前旧记录）不会全库重算。`ready` 但缓存文件已丢失的记录会重新生成，但同样受自动故事板上限约束；已有可用故事板的超限视频保持 `ready`，不会被清除。`pending/generating` 且超限的记录会被清理为 `not_started`。
 - **前端防止重复提交**：导入期间全局锁阻止再次发起；进度面板支持从会话内恢复未完成任务，任务过期或服务重启后会清除恢复令牌。
 - **自底向上目录计数累加 (Rollup Counts)**：
   父目录的视频数量和已分析数量不再局限于直属视频，而是通过 `getAllDescendantFolderIds` 自底向上递归累加整个子树的统计（如父目录正确呈现 `1/9`）。
@@ -500,7 +503,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS video_shots_fts USING fts5(
 
 | 格式 | 适用软件 | 说明 |
 |---|---|---|
-| **Premiere Pro 原生工程（.prproj）** | Windows 剪映导入、Premiere Pro | 由本机 Python + `py-premiere` 生成原生 gzip XML 工程；保留视频原声、音乐轨和项目入出点；网络硬盘使用映射盘符（如 `Z:\...`），不展开为 UNC；需要安装 Python 3 与 `pip install py-premiere` |
+| **Premiere Pro 原生工程（.prproj）** | Windows 剪映导入、Premiere Pro | 由本机 Python + `py-premiere` 生成原生 gzip XML 工程；保留视频原声、音乐轨和项目入出点；网络硬盘使用映射盘符（如 `Z:\...`），不展开为 UNC；VFR MP4/MOV（`stts` 多段）在内存中按项目帧率或最接近的常用帧率适配为常量帧率并保持源文件只读；需要安装 Python 3 与 `pip install py-premiere` |
 | **FCPXML 1.9（.fcpxml）** | Final Cut Pro、剪映（需实测） | `<resources>` 资源、`<spine>` 视频/音频轨、有理数帧时间、`media-rep` 文件引用；保留视频原声和音乐轨 |
 | **Premiere Pro XML（.xml）** | Premiere Pro、DaVinci Resolve | xmeml version 4；视频轨 + 音频轨；`file://localhost/` 路径；剪映兼容性未验证 |
 
@@ -571,7 +574,7 @@ Host 端在 `/api/media-center` 前缀下注册以下 HTTP 接口。路径按功
 | 方法 | 路由路径 | 功能说明 |
 |---|---|---|
 | `GET` | `/status` | 数据库路径、FFmpeg/FFprobe 探测结果与已保存设置 |
-| `POST` | `/settings` | 保存 `ffmpeg_path` / `ffprobe_path` 并立即重新探测 |
+| `POST` | `/settings` | 保存 `ffmpeg_path` / `ffprobe_path` 与 `auto_storyboard_max_minutes`（0–1440 分钟）并立即重新探测 |
 | `GET` | `/cache` | 统计故事板、预览、关键帧、音乐特征缓存占用 |
 | `POST` | `/cache/clear` | 清理衍生缓存（`scope: previews` 或 `all`） |
 | `GET` | `/fs/browse` | 跨盘符浏览本地目录/文件 |

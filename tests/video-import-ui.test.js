@@ -113,3 +113,13 @@ test('settings use grouped navigation and expose AI concurrency',()=>{
   assert.match(source,/失败原因：/);
   assert.match(source,/重试 AI 深度分析/);
 });
+
+test('general settings expose the automatic storyboard duration threshold',()=>{
+  assert.match(source,/导入后自动生成故事板/);
+  assert.match(source,/自动故事板时长上限（分钟）/);
+  assert.match(source,/auto_storyboard_max_minutes/);
+  assert.match(source,/autoStoryboardMaxMinutes/);
+  assert.match(source,/默认 2 分钟，设为 0 表示导入后不自动生成/);
+  assert.match(source,/0–1440/);
+  assert.match(source,/storyboard_skipped/);
+});

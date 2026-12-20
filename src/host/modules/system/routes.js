@@ -15,7 +15,8 @@ export function createSystemRouter(ctx) {
         const bins = await mediaEngine.getBinaries();
         const settings = {
           ffmpeg_path: db.getSetting('ffmpeg_path'),
-          ffprobe_path: db.getSetting('ffprobe_path')
+          ffprobe_path: db.getSetting('ffprobe_path'),
+          auto_storyboard_max_minutes: mediaEngine.getAutoStoryboardMaxMinutes()
         };
         return jsonResponse(res, {
           success: true,
@@ -28,10 +29,25 @@ export function createSystemRouter(ctx) {
       // 2. Settings: POST /api/media-center/settings
       if (pathname === '/api/media-center/settings' && method === 'POST') {
         const body = await parseJsonBody(req);
+        if (body.auto_storyboard_max_minutes !== undefined) {
+          try {
+            mediaEngine.setAutoStoryboardMaxMinutes(body.auto_storyboard_max_minutes);
+          } catch (error) {
+            return jsonResponse(res, { success: false, error: error.message }, 400);
+          }
+        }
         if (body.ffmpeg_path !== undefined) db.setSetting('ffmpeg_path', body.ffmpeg_path);
         if (body.ffprobe_path !== undefined) db.setSetting('ffprobe_path', body.ffprobe_path);
         const bins = await mediaEngine.getBinaries();
-        return jsonResponse(res, { success: true, binaries: bins });
+        return jsonResponse(res, {
+          success: true,
+          binaries: bins,
+          settings: {
+            ffmpeg_path: db.getSetting('ffmpeg_path'),
+            ffprobe_path: db.getSetting('ffprobe_path'),
+            auto_storyboard_max_minutes: mediaEngine.getAutoStoryboardMaxMinutes()
+          }
+        });
       }
 
       // Cache usage and cleanup: GET/POST /api/media-center/cache, /cache/clear

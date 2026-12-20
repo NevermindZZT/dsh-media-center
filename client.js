@@ -1731,6 +1731,7 @@ window.__ModuleLoader__.load({
       // Form & Browser states
       const [ffmpegInput, setFfmpegInput] = useState('');
       const [ffprobeInput, setFfprobeInput] = useState('');
+      const [autoStoryboardMaxMinutes, setAutoStoryboardMaxMinutes] = useState(2);
       const [scanDirPath, setScanDirPath] = useState('');
       const [newFolderName, setNewFolderName] = useState('');
       const [newFolderParentId, setNewFolderParentId] = useState('');
@@ -1838,6 +1839,7 @@ window.__ModuleLoader__.load({
             if (data.settings) {
               setFfmpegInput(data.settings.ffmpeg_path || '');
               setFfprobeInput(data.settings.ffprobe_path || '');
+              setAutoStoryboardMaxMinutes(data.settings.auto_storyboard_max_minutes ?? 2);
             }
           }
         } catch (e) {
@@ -2653,11 +2655,17 @@ window.__ModuleLoader__.load({
           alert('镜头深度分析提示词尚未加载，请重试后再保存。');
           return;
         }
+        const maxMinutesRaw = String(autoStoryboardMaxMinutes ?? '').trim();
+        const maxMinutes = Number(maxMinutesRaw);
+        if (maxMinutesRaw === '' || !Number.isFinite(maxMinutes) || maxMinutes < 0 || maxMinutes > 1440) {
+          alert('自动故事板时长上限必须是 0–1440 之间的分钟数');
+          return;
+        }
         try {
           const res = await apiFetch('/api/media-center/settings', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ ffmpeg_path: ffmpegInput, ffprobe_path: ffprobeInput })
+            body: JSON.stringify({ ffmpeg_path: ffmpegInput, ffprobe_path: ffprobeInput, auto_storyboard_max_minutes: maxMinutes })
           });
           const data = await res.json();
           if (data.success) {
@@ -2665,7 +2673,7 @@ window.__ModuleLoader__.load({
             await saveShotAnalysisSettings();
             setShowSettingsModal(false);
             loadStatus();
-          }
+          } else alert(data.error || '保存设置失败');
         } catch (e) {
           alert('保存设置失败: ' + e.message);
         }
@@ -3127,7 +3135,7 @@ window.__ModuleLoader__.load({
         setSummaryAnchor(null);
       };
 
-      const workbenchVm = { activeTab, activeVideoMenuId, aiAnalyzingId, aiApiKeyInput, aiBaseUrlInput, aiCatalogWarning, aiConcurrency, aiMode, aiModelInput, aiPromptTemplate, aiProviderInput, aiProviders, aiReasoningInput, aiRetryCount, applyingShotRun, applyingShotRunRef, batchAiScope, batchTargetFolderId, browserData, browserLoading, buttonDangerStyle, buttonGhostStyle, buttonPrimaryStyle, buttonSecondaryStyle, cacheBusy, cacheUsage, clearCompatiblePreview, clearPluginCache, contextMenuItemStyle, contextMenuStyle, currentSelectedFolder, defaultPromptText, editingAudio, editingMeta, editingRef, editingShots, ffmpegInput, ffprobeInput, flatFolderList, folders, handleAiAnalyze, handleBatchAiAnalyze, handleBatchDelete, handleBatchMove, handleCreateFolder, handleDeleteSingleVideo, handleFolderSelect, handleImportSelectedFiles, handleJumpToShot, handleRenameFolder, handleSaveAudio, handleSaveMeta, handleSaveSettings, handleSaveShots, handleScanDirectory, handleScanSelectedFolders, handleShotDeepAnalysis, hasActiveShotAnalysis, hideVideoSummary, importNotice, importTab, inputStyle, isBatchAiAnalyzing, isEditingAudio, isEditingMeta, isEditingShots, isImporting, isMobile, leftColStyle, loadAiCatalog, loadBrowseDir, loadCacheUsage, loadFolders, loadMoreVideos, loadShotAnalysisSettings, loadShotRuns, loadStatus, loadVideoDetail, loadVideos, loadingMoreVideos, midColStyle, modalCardStyle, modalOverlayStyle, newFolderName, newFolderParentId, newTagInput, openBatchAiScope, openInSystemPlayer, openShotRun, parseSortRule, previewInfo, regenerateStoryboard, renamingFolder, renderFolderNode, renderShotAnalysis, rightColStyle, scanDirPath, searchQuery, selectedAnalyzeableCount, selectedBrowserFiles, selectedBrowserFolders, selectedFolderId, selectedVideo, selectedVideoIds, setActiveTab, setActiveVideoMenuId, setAiApiKeyInput, setAiBaseUrlInput, setAiConcurrency, setAiMode, setAiModelInput, setAiPromptTemplate, setAiProviderInput, setAiReasoningInput, setAiRetryCount, setBatchAiScope, setBatchTargetFolderId, setEditingAudio, setEditingMeta, setEditingShots, setFfmpegInput, setFfprobeInput, setImportTab, setIsEditingAudio, setIsEditingMeta, setIsEditingShots, setMobileTab, setNewFolderName, setNewFolderParentId, setNewTagInput, setOpenShotRun, setRenamingFolder, setScanDirPath, setSearchQuery, setSettingsSection, setShotPrompt, setShowBatchAiScopeModal, setShowBatchMoveModal, setShowNewFolderModal, setShowScanModal, setShowSettingsModal, setSingleMoveVideoId, setSortRule, setStatusFilter, settingsSection, shotDefaultPrompt, shotLocksRef, shotPrompt, shotPromptError, shotPromptLoaded, shotRunLoading, showBatchAiScopeModal, showBatchMoveModal, showNewFolderModal, showScanModal, showSettingsModal, showVideoSummary, singleMoveVideoId, sortRule, sortRuleRef, startCompatiblePreview, status, statusFilter, summaryAnchor, summaryVideoId, toggleBrowserFile, toggleBrowserFolder, toggleSelectAll, toggleSelectAllBrowserFiles, toggleSelectAllBrowserFolders, toggleVideoSelect, videoRef, videoTotal, videos };
+      const workbenchVm = { activeTab, activeVideoMenuId, aiAnalyzingId, aiApiKeyInput, aiBaseUrlInput, aiCatalogWarning, aiConcurrency, aiMode, aiModelInput, aiPromptTemplate, aiProviderInput, aiProviders, aiReasoningInput, aiRetryCount, applyingShotRun, applyingShotRunRef, autoStoryboardMaxMinutes, batchAiScope, batchTargetFolderId, browserData, browserLoading, buttonDangerStyle, buttonGhostStyle, buttonPrimaryStyle, buttonSecondaryStyle, cacheBusy, cacheUsage, clearCompatiblePreview, clearPluginCache, contextMenuItemStyle, contextMenuStyle, currentSelectedFolder, defaultPromptText, editingAudio, editingMeta, editingRef, editingShots, ffmpegInput, ffprobeInput, flatFolderList, folders, handleAiAnalyze, handleBatchAiAnalyze, handleBatchDelete, handleBatchMove, handleCreateFolder, handleDeleteSingleVideo, handleFolderSelect, handleImportSelectedFiles, handleJumpToShot, handleRenameFolder, handleSaveAudio, handleSaveMeta, handleSaveSettings, handleSaveShots, handleScanDirectory, handleScanSelectedFolders, handleShotDeepAnalysis, hasActiveShotAnalysis, hideVideoSummary, importNotice, importTab, inputStyle, isBatchAiAnalyzing, isEditingAudio, isEditingMeta, isEditingShots, isImporting, isMobile, leftColStyle, loadAiCatalog, loadBrowseDir, loadCacheUsage, loadFolders, loadMoreVideos, loadShotAnalysisSettings, loadShotRuns, loadStatus, loadVideoDetail, loadVideos, loadingMoreVideos, midColStyle, modalCardStyle, modalOverlayStyle, newFolderName, newFolderParentId, newTagInput, openBatchAiScope, openInSystemPlayer, openShotRun, parseSortRule, previewInfo, regenerateStoryboard, renamingFolder, renderFolderNode, renderShotAnalysis, rightColStyle, scanDirPath, searchQuery, selectedAnalyzeableCount, selectedBrowserFiles, selectedBrowserFolders, selectedFolderId, selectedVideo, selectedVideoIds, setActiveTab, setActiveVideoMenuId, setAiApiKeyInput, setAiBaseUrlInput, setAiConcurrency, setAiMode, setAiModelInput, setAiPromptTemplate, setAiProviderInput, setAiReasoningInput, setAiRetryCount, setAutoStoryboardMaxMinutes, setBatchAiScope, setBatchTargetFolderId, setEditingAudio, setEditingMeta, setEditingShots, setFfmpegInput, setFfprobeInput, setImportTab, setIsEditingAudio, setIsEditingMeta, setIsEditingShots, setMobileTab, setNewFolderName, setNewFolderParentId, setNewTagInput, setOpenShotRun, setRenamingFolder, setScanDirPath, setSearchQuery, setSettingsSection, setShotPrompt, setShowBatchAiScopeModal, setShowBatchMoveModal, setShowNewFolderModal, setShowScanModal, setShowSettingsModal, setSingleMoveVideoId, setSortRule, setStatusFilter, settingsSection, shotDefaultPrompt, shotLocksRef, shotPrompt, shotPromptError, shotPromptLoaded, shotRunLoading, showBatchAiScopeModal, showBatchMoveModal, showNewFolderModal, showScanModal, showSettingsModal, showVideoSummary, singleMoveVideoId, sortRule, sortRuleRef, startCompatiblePreview, status, statusFilter, summaryAnchor, summaryVideoId, toggleBrowserFile, toggleBrowserFolder, toggleSelectAll, toggleSelectAllBrowserFiles, toggleSelectAllBrowserFolders, toggleVideoSelect, videoRef, videoTotal, videos };
 
       return h('div', { ref: workbenchRef, style: workbenchStyle },
         renderMediaLibraryHeader({
@@ -3175,7 +3183,7 @@ window.__ModuleLoader__.load({
             `发现 ${importProgress.total} 个视频 · 需导入 ${importProgress.importable ?? '计算中'} 个`,
             h('br'), `已判定 ${importProgress.processed || 0} · 全流程完成 ${importProgress.completed || 0}`,
             h('br'), `新增 ${importProgress.inserted || 0} · 已存在 ${importProgress.duplicates || 0}${importProgress.input_duplicates ? ` · 重复选择 ${importProgress.input_duplicates}` : ''} · 失败 ${importProgress.failed || 0}`,
-            h('br'), `故事板 ${importProgress.storyboard_done || 0}/${importProgress.storyboard_total || 0}${importProgress.storyboard_failed ? ` · 失败 ${importProgress.storyboard_failed}` : ''}`
+            h('br'), `故事板 ${importProgress.storyboard_done || 0}/${importProgress.storyboard_total || 0}${importProgress.storyboard_failed ? ` · 失败 ${importProgress.storyboard_failed}` : ''}${importProgress.storyboard_skipped ? ` · 跳过 ${importProgress.storyboard_skipped}` : ''}`
           ),
           importProgress.total_known !== false && Number.isFinite(importProgress.percent) && h('progress', { max: 100, value: Math.max(0, Math.min(100, importProgress.percent)),
             'aria-label': '导入及故事板进度', style: { display: 'block', width: '100%', marginTop: '8px' } }),
@@ -4513,7 +4521,7 @@ function renderVideoDetail(vm) {
 }
 // 弹层：重命名、批量移动、导入、设置与新建分类：从视频工作台拆出的纯渲染子组件，数据经 vm 传入。
 function renderVideoModals(vm) {
-  const { aiApiKeyInput, aiBaseUrlInput, aiCatalogWarning, aiConcurrency, aiMode, aiModelInput, aiPromptTemplate, aiProviderInput, aiProviders, aiReasoningInput, aiRetryCount, batchAiScope, batchTargetFolderId, browserData, browserLoading, buttonPrimaryStyle, buttonSecondaryStyle, cacheBusy, cacheUsage, clearPluginCache, currentSelectedFolder, defaultPromptText, ffmpegInput, ffprobeInput, flatFolderList, folders, handleBatchAiAnalyze, handleBatchMove, handleCreateFolder, handleImportSelectedFiles, handleRenameFolder, handleSaveSettings, handleScanDirectory, handleScanSelectedFolders, importNotice, importTab, inputStyle, isBatchAiAnalyzing, isImporting, isMobile, loadAiCatalog, loadBrowseDir, loadCacheUsage, loadFolders, loadShotAnalysisSettings, loadStatus, loadVideos, modalCardStyle, modalOverlayStyle, newFolderName, newFolderParentId, renamingFolder, scanDirPath, searchQuery, selectedAnalyzeableCount, selectedBrowserFiles, selectedBrowserFolders, selectedFolderId, selectedVideoIds, setAiApiKeyInput, setAiBaseUrlInput, setAiConcurrency, setAiMode, setAiModelInput, setAiPromptTemplate, setAiProviderInput, setAiReasoningInput, setAiRetryCount, setBatchAiScope, setBatchTargetFolderId, setFfmpegInput, setFfprobeInput, setImportTab, setNewFolderName, setNewFolderParentId, setRenamingFolder, setScanDirPath, setSettingsSection, setShotPrompt, setShowBatchAiScopeModal, setShowBatchMoveModal, setShowNewFolderModal, setShowScanModal, setShowSettingsModal, setSingleMoveVideoId, settingsSection, shotDefaultPrompt, shotPrompt, shotPromptError, shotPromptLoaded, showBatchAiScopeModal, showBatchMoveModal, showNewFolderModal, showScanModal, showSettingsModal, singleMoveVideoId, status, statusFilter, toggleBrowserFile, toggleBrowserFolder, toggleSelectAllBrowserFiles, toggleSelectAllBrowserFolders } = vm;
+  const { aiApiKeyInput, aiBaseUrlInput, aiCatalogWarning, aiConcurrency, aiMode, aiModelInput, aiPromptTemplate, aiProviderInput, aiProviders, aiReasoningInput, aiRetryCount, autoStoryboardMaxMinutes, batchAiScope, batchTargetFolderId, browserData, browserLoading, buttonPrimaryStyle, buttonSecondaryStyle, cacheBusy, cacheUsage, clearPluginCache, currentSelectedFolder, defaultPromptText, ffmpegInput, ffprobeInput, flatFolderList, folders, handleBatchAiAnalyze, handleBatchMove, handleCreateFolder, handleImportSelectedFiles, handleRenameFolder, handleSaveSettings, handleScanDirectory, handleScanSelectedFolders, importNotice, importTab, inputStyle, isBatchAiAnalyzing, isImporting, isMobile, loadAiCatalog, loadBrowseDir, loadCacheUsage, loadFolders, loadShotAnalysisSettings, loadStatus, loadVideos, modalCardStyle, modalOverlayStyle, newFolderName, newFolderParentId, renamingFolder, scanDirPath, searchQuery, selectedAnalyzeableCount, selectedBrowserFiles, selectedBrowserFolders, selectedFolderId, selectedVideoIds, setAiApiKeyInput, setAiBaseUrlInput, setAiConcurrency, setAiMode, setAiModelInput, setAiPromptTemplate, setAiProviderInput, setAiReasoningInput, setAiRetryCount, setAutoStoryboardMaxMinutes, setBatchAiScope, setBatchTargetFolderId, setFfmpegInput, setFfprobeInput, setImportTab, setNewFolderName, setNewFolderParentId, setRenamingFolder, setScanDirPath, setSettingsSection, setShotPrompt, setShowBatchAiScopeModal, setShowBatchMoveModal, setShowNewFolderModal, setShowScanModal, setShowSettingsModal, setSingleMoveVideoId, settingsSection, shotDefaultPrompt, shotPrompt, shotPromptError, shotPromptLoaded, showBatchAiScopeModal, showBatchMoveModal, showNewFolderModal, showScanModal, showSettingsModal, singleMoveVideoId, status, statusFilter, toggleBrowserFile, toggleBrowserFolder, toggleSelectAllBrowserFiles, toggleSelectAllBrowserFolders } = vm;
   return h(React.Fragment, null, renamingFolder && h('div', { style: modalOverlayStyle },
           h('div', { style: { ...modalCardStyle, width: isMobile ? '92vw' : '400px' } },
             h('div', { style: { display: 'flex', alignItems: 'center', gap: '8px' } },
@@ -4878,6 +4886,15 @@ function renderVideoModals(vm) {
                       h('label', { style: { fontSize: '11px', color: 'var(--dsw-alias-label-secondary)' } }, 'FFprobe 绝对路径',
                         h('input', { type: 'text', 'aria-label': 'FFprobe 路径', value: ffprobeInput, onChange: (e) => setFfprobeInput(e.target.value), placeholder: 'C:\\ffmpeg\\bin\\ffprobe.exe', style: { ...inputStyle, width: '100%', marginTop: '4px' } }))
                     )
+                  ),
+                  h('div', { style: { border: '1px solid var(--dsw-alias-border-l1)', borderRadius: '8px', padding: '16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '16px', flexWrap: 'wrap' } },
+                    h('div', { style: { maxWidth: '560px' } },
+                      h('div', { style: { fontSize: '13px', fontWeight: 600 } }, '导入后自动生成故事板'),
+                      h('div', { style: { marginTop: '3px', fontSize: '11px', color: 'var(--dsw-alias-label-secondary)', lineHeight: '1.55' } }, '视频导入后自动生成故事板大图；时长超过上限的视频会跳过自动生成，仍可在素材菜单中手动生成。默认 2 分钟，设为 0 表示导入后不自动生成。')
+                    ),
+                    h('label', { style: { display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px', whiteSpace: 'nowrap' } }, '时长上限',
+                      h('input', { type: 'number', 'aria-label': '自动故事板时长上限（分钟）', min: 0, max: 1440, step: 0.5, value: autoStoryboardMaxMinutes, onChange: e => setAutoStoryboardMaxMinutes(e.target.value), style: { ...inputStyle, width: '100px' } }),
+                      h('span', { style: { color: 'var(--dsw-alias-label-secondary)' } }, '分钟'))
                   ),
                   h('div', { style: { border: '1px solid var(--dsw-alias-border-l1)', borderRadius: '8px', padding: '14px 16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px' } },
                     h('div', null, h('div', { style: { fontSize: '13px', fontWeight: 600 } }, '当前运行环境'), h('div', { style: { marginTop: '3px', fontSize: '11px', color: 'var(--dsw-alias-label-secondary)' } }, status?.binaries?.ffmpeg ? 'FFmpeg 与 FFprobe 就绪' : '未检测到可用的 FFmpeg')),

@@ -39,6 +39,7 @@
    - Host 端完全基于 Node 24 原生 ESM。
    - Client 端直接利用 DSH 宿主环境通过 `window.__ModuleLoader__` 注入的 `React`，不引入多余臃肿的外部 runtime，秒速加载，即装即用。
    - 唯一例外是 Windows 剪映需要的原生 `.prproj` 导出桥：可选依赖本机 Python 3 + `py-premiere`，缺失时必须明确提示，不得影响 FCPXML / Premiere XML 等 Node 原生导出。
+   - `.prproj` 导出遇到 VFR MP4/MOV（`stts` 多段帧时长，`py-premiere` 0.1.0 会抛 `NotImplementedError`）时，`prproj_builder.py` 在内存中计算适配的常量帧率与帧数；不转码、不改写源媒体，非 VFR 文件仍走上游原生读取。不得删除该兼容分支而只依赖升级依赖。
 3. **数据存储路径规范**：
    - 数据库默认文件：`<DSH_HOME>/media-center/media_center.db`（`DSH_HOME` 缺省为 `~/.dsh`；可用 `DSH_MEDIA_CENTER_DATA_DIR` 或插件配置 `dataDir` 覆盖）。**禁止再以 `process.cwd()` / 启动目录决定插件数据目录**：DSH 可能由终端、GUI 启动器或远程 attach 以不同 cwd 拉起，同一 profile 必须共享同一份媒体库。`process.cwd()` 只允许作为目录选择器的默认浏览起点（`workspaceRoot`），与数据存放位置无关。
    - 固定目录尚无数据库时，首次启动由 `src/host/db/data-dir.js` 从旧的 `<cwd>/.dsh-media-center`、`~/.dsh-media-center` 中挑选记录最多的一份接管：同盘移动数据库与缓存并改写库内缓存路径（`storyboard_path` / `keyframe_path` / `thumb_path` / `preview_path`）；跨盘或目录被占用时只复制数据库并保留旧目录与缓存。旧版 `.dsh-video-manager/` 仍自动迁移，旧目录保留备份。
@@ -75,6 +76,11 @@
    - 缩略图与预览由 `/images/:id/thumb`、`/images/:id/preview` 按需生成并缓存（`ensureDerived`，同图同档只跑一次、并发上限 3），生成失败写 `preview_note` 不再重试。
    - 方向：RAW 的内嵌预览不带 Orientation，必须按 `images.orientation` 自行旋转（`orientationFilter`，RAW 才能用方向后缀缓存名 `-o<n>`）；JPEG/TIFF/HEIC 交给 ffmpeg 自动旋转。改动映射前先用真实 RAW+JPEG 配对做像素比对验证。
    - 重复导入即断点续传：同一目录再次导入只补齐缺失文件（按 `file_path` 跳过已入库），不得产生重复目录节点；同一目录的并发导入复用同一在途任务并返回 `shared: true`。
+6. **导入后自动故事板时长阈值**：
+   - 设置键 `auto_storyboard_max_minutes`，默认 `2` 分钟，允许 0–1440（`0` 表示导入后不自动生成）；策略集中在 `src/host/media/auto-storyboard.js`，不得散落到各调用方。
+   - 导入新视频或为已有重复项补齐缺失故事板时，只有 `duration <= 上限 × 60` 才进入自动故事板队列；严格超限的视频清空故事板引用并置 `storyboard_status='not_started'`（不计失败，计入 `storyboard_skipped`），仍算正常导入完成。
+   - 启动恢复 `recoverPendingStoryboards` 同样跳过超限的 `pending/generating` 以及缓存文件丢失的 `ready` 记录，但**不得清除已有可用故事板的 `ready` 视频**。
+   - 该阈值仅约束自动生成；用户手动「重新生成故事板」、手动触发 AI 分析等显式操作不受限制，也不得因超限而阻断。
 
 ---
 

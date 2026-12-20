@@ -129,6 +129,7 @@ export class VideoDatabase {
   upsertVideo(...args) { return this.videos.upsertVideo(...args); }
   insertVideoIfAbsent(...args) { return this.videos.insertVideoIfAbsent(...args); }
   updateStoryboardState(...args) { return this.videos.updateStoryboardState(...args); }
+  clearVideoStoryboard(...args) { return this.videos.clearVideoStoryboard(...args); }
   setVideoStoryboard(...args) { return this.videos.setVideoStoryboard(...args); }
   getPendingStoryboardVideos(...args) { return this.videos.getPendingStoryboardVideos(...args); }
   getReadyStoryboardVideos(...args) { return this.videos.getReadyStoryboardVideos(...args); }

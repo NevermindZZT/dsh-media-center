@@ -36,7 +36,7 @@ export class VideoImportJobManager {
     const now=new Date().toISOString(),id=`imp_${crypto.randomUUID().replace(/-/g,'')}`;
     const job={id,job_id:id,kind:normalized.kind,status:'queued',phase:'queued',created_at:now,updated_at:now,request_signature:signature,
       requested_count:this.#requestedCount(normalized),total:0,total_known:false,discovered:0,input_duplicates:0,duplicates:0,importable:null,
-      processed:0,inserted:0,import_failed:0,failed:0,cancelled:0,scan_errors:0,storyboard_total:0,storyboard_done:0,storyboard_failed:0,      storyboard_cancelled:0,storyboard_pending:0,completed:0,percent:0,scanned_directories:0,items:[],errors:[],error_code:null,error_message:null};
+      processed:0,inserted:0,import_failed:0,failed:0,cancelled:0,scan_errors:0,storyboard_total:0,storyboard_done:0,storyboard_failed:0,      storyboard_cancelled:0,storyboard_skipped:0,storyboard_pending:0,completed:0,percent:0,scanned_directories:0,items:[],errors:[],error_code:null,error_message:null};
     this.jobs.set(id,job);this.requests.set(signature,id);job.request=normalized;this.#touch(job);
     const task=new Promise(resolve=>{
       setImmediate(()=>{this.#run(id).catch(error=>this.#failJob(id,this.#safeJobError(error))).finally(()=>resolve(this.get(id)));});
@@ -130,10 +130,10 @@ export class VideoImportJobManager {
       requested_count:job.requested_count,total:job.total,total_known:job.total_known,discovered:job.discovered,input_duplicates:job.input_duplicates,
       duplicates:job.duplicates,importable:job.importable,processed:job.processed,inserted:job.inserted,import_failed:job.import_failed,
       failed:job.failed,cancelled:job.cancelled,scan_errors:job.scan_errors||0,storyboard_total:job.storyboard_total,storyboard_done:job.storyboard_done,
-      storyboard_failed:job.storyboard_failed,storyboard_cancelled:job.storyboard_cancelled,storyboard_pending:job.storyboard_pending,
+      storyboard_failed:job.storyboard_failed,storyboard_cancelled:job.storyboard_cancelled,storyboard_skipped:job.storyboard_skipped||0,storyboard_pending:job.storyboard_pending,
       completed:job.completed,percent:job.percent,scanned_directories:job.scanned_directories||0,
       items:visible.map(item=>({video_id:item.video_id||null,file_name:item.file_name,group_name:item.group_name||null,stage:item.stage,status:item.status,
-        storyboard_status:item.storyboard_status||null,error_code:item.error_code||null,warning_code:item.warning_code||null,newly_inserted:!!item.newly_inserted})),
+        storyboard_status:item.storyboard_status||null,storyboard_skipped:!!item.storyboard_skipped,error_code:item.error_code||null,warning_code:item.warning_code||null,newly_inserted:!!item.newly_inserted})),
       items_omitted:Math.max(0,items.length-visible.length),errors:(job.errors||[]).slice(0,MAX_ERRORS),errors_omitted:Math.max(0,(job.errors||[]).length-MAX_ERRORS),
       error_code:job.error_code||null,error_message:job.error_message||null,cancel_requested:!!job.cancel_requested};
   }
@@ -330,6 +330,10 @@ export class VideoImportJobManager {
           item.video_id=existing.id;item.status='duplicate';item.stage='importing';item.warning_code=state==='unknown'?'SOURCE_IDENTITY_UNVERIFIED':null;job.processed++;
           const ready=state==='unknown'||(existing.storyboard_status==='ready'&&existing.storyboard_path&&fs.existsSync(existing.storyboard_path));
           if(ready){item.storyboard_status=state==='unknown'?(existing.storyboard_status||'not_started'):'ready';job.completed++;this.#touch(job);continue;}
+          if(!this.engine.shouldAutoGenerateStoryboard(existing)){
+            this.db.clearVideoStoryboard(existing.id,existing.file_path);
+            item.storyboard_status='not_started';item.stage='completed';item.storyboard_skipped=true;job.storyboard_skipped++;job.completed++;this.#touch(job);continue;
+          }
           item.storyboard_status='pending';item.stage='storyboarding';job.storyboard_total++;storyboardQueue.push({candidate,record:existing});this.#touch(job);continue;
         }
         const result=await this.#insertUnique(candidate,job,this.pathIndex);
@@ -340,10 +344,20 @@ export class VideoImportJobManager {
           if(result.warning_code||!record){item.storyboard_status=record?.storyboard_status||'not_started';job.completed++;this.#touch(job);continue;}
           const ready=record.storyboard_status==='ready'&&record.storyboard_path&&fs.existsSync(record.storyboard_path);
           if(ready){item.storyboard_status='ready';job.completed++;this.#touch(job);continue;}
+          if(!this.engine.shouldAutoGenerateStoryboard(record)){
+            this.db.clearVideoStoryboard(record.id,record.file_path);
+            item.storyboard_status='not_started';item.stage='completed';item.storyboard_skipped=true;job.storyboard_skipped++;job.completed++;this.#touch(job);continue;
+          }
           job.storyboard_total++;item.storyboard_status='pending';item.stage='storyboarding';storyboardQueue.push({candidate,record});this.#touch(job);continue;
         }
         const video=result.video;item.video_id=video.id;item.status='imported';item.stage='importing';item.storyboard_status='pending';item.newly_inserted=true;
-        job.inserted++;job.processed++;job.storyboard_total++;storyboardQueue.push({candidate,record:result.record});this.#touch(job);
+        job.inserted++;job.processed++;
+        if(!this.engine.shouldAutoGenerateStoryboard(video)){
+          this.db.clearVideoStoryboard(video.id,video.file_path);
+          item.status='completed';item.stage='completed';item.storyboard_status='not_started';item.storyboard_skipped=true;
+          job.storyboard_skipped++;job.completed++;this.#touch(job);continue;
+        }
+        job.storyboard_total++;storyboardQueue.push({candidate,record:result.record});this.#touch(job);
       }
       if(!storyboardQueue.length){this.#completeJob(job);return;}
       job.status='storyboarding';job.phase='storyboarding';this.#touch(job);
